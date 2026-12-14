@@ -195,6 +195,24 @@ func (a *API) DeletePMSchedule(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// DeleteFaultReport removes a fault report nobody has acted on yet.
+func (a *API) DeleteFaultReport(c *gin.Context) {
+	if err := a.Store.DeleteFaultReport(c.Request.Context(), c.Param("id")); err != nil {
+		writeStoreError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// DeletePMTemplate removes a maintenance procedure no schedule or open job uses.
+func (a *API) DeletePMTemplate(c *gin.Context) {
+	if err := a.Store.DeletePMTemplate(c.Request.Context(), c.Param("id")); err != nil {
+		writeStoreError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (a *API) DeleteEnergyReading(c *gin.Context) {
 	if err := a.Store.DeleteEnergyReading(c.Request.Context(), c.Param("id")); err != nil {
 		writeStoreError(c, err)

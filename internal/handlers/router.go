@@ -116,6 +116,8 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.POST("/fault-reports", appmw.RequireAnyPermission("mes.report_fault", "mes.add_work_order", "mes.ack_alert"), api.CreateFaultReport)
 		v1.POST("/fault-reports/:id/convert", appmw.RequirePermission("mes.add_work_order"), api.ConvertFaultReport)
 		v1.POST("/fault-reports/:id/reject", appmw.RequirePermission("mes.ack_alert"), api.RejectFaultReport)
+		// Only for a report raised by mistake: new or seen, no work order, no live stoppage.
+		v1.DELETE("/fault-reports/:id", appmw.RequirePermission("mes.ack_alert"), api.DeleteFaultReport)
 		// Ask procurement to buy a spare part (iag-procurement imports it).
 		v1.POST("/purchase-requests", appmw.RequireAnyPermission("mes.change_work_order", "mes.add_work_order"), api.RequestPurchase)
 		// Running-hours meters, for PM due by use.
@@ -135,6 +137,7 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.GET("/pm-templates", appmw.RequirePermission("mes.view_work_order"), api.ListPMTemplates)
 		v1.POST("/pm-templates", appmw.RequirePermission("mes.add_work_order"), api.CreatePMTemplate)
 		v1.PATCH("/pm-templates/:id", appmw.RequirePermission("mes.change_work_order"), api.PatchPMTemplate)
+		v1.DELETE("/pm-templates/:id", appmw.RequirePermission("mes.change_work_order"), api.DeletePMTemplate)
 		v1.GET("/pm-schedules", appmw.RequirePermission("mes.view_work_order"), api.ListPMSchedules)
 		v1.POST("/pm-schedules", appmw.RequirePermission("mes.add_work_order"), api.CreatePMSchedule)
 		v1.PATCH("/pm-schedules/:id", appmw.RequirePermission("mes.change_work_order"), api.PatchPMSchedule)
