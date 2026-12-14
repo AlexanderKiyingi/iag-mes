@@ -73,7 +73,11 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		// The store has had DeleteSection and DeletePlant since #21; these are
 		// the routes that reach them, which that PR lost in a rebase.
 		v1.DELETE("/plants/:code/sections/:section", appmw.RequirePermission("mes.change_plant"), api.DeleteSection)
-		v1.DELETE("/plants/:code", appmw.RequirePermission("mes.change_plant"), api.DeletePlant)
+		// Only Finance deletes a factory: it is master data that production,
+		// procurement, finance and the warehouse also hold by code. Every other
+		// tool edits it or sets it inactive. The permission is Finance's, held
+		// by finance-controller and finance-administrator (auth seed).
+		v1.DELETE("/plants/:code", appmw.RequireHolder(PlantDeletePermission), api.DeletePlant)
 		v1.GET("/assets/:tag/telemetry", appmw.RequirePermission("mes.view_telemetry"), api.ListTelemetry)
 		v1.GET("/telemetry/history", appmw.RequirePermission("mes.view_telemetry"), api.ListTelemetryHistory)
 		v1.POST("/telemetry/ingest", appmw.RequirePermission("mes.change_asset"), api.IngestTelemetryBatch)

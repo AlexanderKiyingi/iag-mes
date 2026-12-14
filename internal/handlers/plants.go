@@ -203,6 +203,12 @@ func (a *API) DeleteEnergyReading(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// PlantDeletePermission is the one permission that may delete a factory. It is
+// Finance's, not MES's: the mes-admin and mes-supervisor bundles grant every
+// mes.* codename, so a mes.* name would hand factory deletes to maintenance.
+const PlantDeletePermission = "finance.delete_factory"
+
+// DeletePlant removes an empty factory. Finance only; see the route.
 func (a *API) DeletePlant(c *gin.Context) {
 	if err := a.Store.DeletePlant(c.Request.Context(), c.Param("code")); err != nil {
 		writeStoreError(c, err)
