@@ -31,7 +31,7 @@ func (a *API) ListShiftDefinitions(c *gin.Context) {
 }
 
 func (a *API) ListTechnicians(c *gin.Context) {
-	items, err := a.Store.ListTechnicians(c.Request.Context())
+	items, err := a.Store.ListTechnicians(c.Request.Context(), c.Query("all") == "1")
 	if err != nil {
 		writeStoreError(c, err)
 		return

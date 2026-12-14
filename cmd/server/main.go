@@ -107,6 +107,14 @@ func main() {
 	// handled since the split, and not production's KPI rollups (010). The
 	// server also produces events, so a plain production consumer that is
 	// down is a KPI screen that is empty, which is why the loop restarts.
+	// Technicians come from HR (D5): catch up from HR's roster hourly; the
+	// consumer applies HR's employee events in between.
+	if hr := clients.NewERP(cfg.UpstreamERP, cfg.AuthTokenURL, cfg.ServiceClientID, cfg.ServiceClientSecret); hr.Enabled() {
+		go runHRTechnicianSyncLoop(ctx, st, hr, cfg.TechnicianDepartments, time.Hour)
+	} else {
+		log.Printf("mes: UPSTREAM_ERP unset — technicians follow HR events only, no roster catch-up")
+	}
+
 	if len(cfg.KafkaBrokers) > 0 {
 		kc := consumer.New(consumer.Config{
 			Brokers:          cfg.KafkaBrokers,
@@ -114,6 +122,8 @@ func main() {
 			SupplyChainTopic: cfg.KafkaSupplyChainTopic,
 			QualityTopic:     cfg.KafkaQualityTopic,
 			OperationsTopic:  cfg.KafkaOperationsTopic,
+
+			TechnicianDepartments: cfg.TechnicianDepartments,
 		}, st)
 		go func() {
 			for {
@@ -312,6 +322,31 @@ func runPMSyncLoop(ctx context.Context, st *store.Store, interval time.Duration)
 			log.Printf("mes: preventive maintenance sync: %v", err)
 		} else if created > 0 || overdue > 0 {
 			log.Printf("mes: preventive maintenance sync: %d work orders raised, %d schedules overdue", created, overdue)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// runHRTechnicianSyncLoop pulls HR's maintenance roster a minute after boot,
+// then every interval until ctx ends.
+func runHRTechnicianSyncLoop(ctx context.Context, st *store.Store, hr jobs.RosterSource, departments []string, interval time.Duration) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(time.Minute):
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		written, deactivated, err := jobs.SyncTechniciansFromHR(ctx, st, hr, departments)
+		if err != nil {
+			log.Printf("mes: technicians from HR: %v", err)
+		} else if deactivated > 0 {
+			log.Printf("mes: technicians from HR: %d applied, %d no longer in %v", written, deactivated, departments)
 		}
 		select {
 		case <-ctx.Done():

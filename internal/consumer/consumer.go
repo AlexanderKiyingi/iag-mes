@@ -17,6 +17,8 @@ type Config struct {
 	SupplyChainTopic string
 	QualityTopic     string
 	OperationsTopic  string
+	// TechnicianDepartments: HR department codes whose people are technicians.
+	TechnicianDepartments []string
 }
 
 type Consumer struct {
@@ -127,6 +129,11 @@ func (c *Consumer) handleMessage(ctx context.Context, topic string, raw []byte) 
 		case "production.kpi.breached":
 			return c.store.RaiseProductionBreach(ctx, env.Data)
 		// Production's shift list (production 014): MES serves shifts from it.
+		// HR's people (D5): the maintenance departments' employees and
+		// consultants are MES's technicians. Read-only copy; never deleted.
+		case "erp.employee.created", "erp.employee.updated", "erp.employee.terminated":
+			_, err := c.store.ProjectHRTechnician(ctx, store.ParseHRPerson(env.Data), c.cfg.TechnicianDepartments)
+			return err
 		case "production.shifts.changed":
 			snap, err := store.ParseShiftSnapshot(env.Data)
 			if err != nil {
