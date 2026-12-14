@@ -201,7 +201,13 @@ func (s *Store) DeleteSection(ctx context.Context, plantCode, sectionCode string
 // production -- retired, unusable, and permanent, because the only thing
 // standing in the way was a handful of rows nothing could delete.
 
-// DeleteWorkOrder removes a work order.
+// DeleteWorkOrder removes a work order raised by mistake.
+//
+// Only one that never started can go: draft, scheduled or open, never
+// completed, and not the work order a fault report was triaged into. Once
+// work starts, the warehouse issues parts against its number
+// (wh_issues.work_order_ref) and procurement may buy parts for it, so a
+// started, finished or fault-linked work order is cancelled instead.
 //
 // A schedule block pointing at it is a real foreign key, so the delete is
 // refused rather than leaving the calendar entry hanging.
@@ -210,13 +216,35 @@ func (s *Store) DeleteWorkOrder(ctx context.Context, num string) error {
 	if num == "" {
 		return ErrBadInput
 	}
-	var id string
-	err := s.pool.QueryRow(ctx, `SELECT id::text FROM mes_work_orders WHERE num = $1`, num).Scan(&id)
+	var id, status string
+	var completed bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT id::text, status, completed_at IS NOT NULL FROM mes_work_orders WHERE num = $1`, num).
+		Scan(&id, &status, &completed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
+	}
+	switch status {
+	case "draft", "scheduled", "open":
+	default:
+		return fmt.Errorf("work order %s is %s; only one that never started can be deleted. Cancel it instead: %w",
+			num, strings.ReplaceAll(status, "_", " "), ErrConflict)
+	}
+	if completed {
+		return fmt.Errorf("work order %s has been completed before; cancel it instead: %w", num, ErrConflict)
+	}
+	var faults int
+	if err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM mes_alerts WHERE attrs->>'kind' = $1 AND attrs->>'work_order' = $2`,
+		FaultReportKind, num).Scan(&faults); err != nil {
+		return err
+	}
+	if faults > 0 {
+		return fmt.Errorf("work order %s was raised from %d fault report(s); cancel it instead so the report keeps its link: %w",
+			num, faults, ErrConflict)
 	}
 	return s.deleteRegisterRow(ctx, registerDelete{
 		table: "mes_work_orders", keyCol: "id", key: id,
