@@ -109,7 +109,9 @@ func main() {
 	// down is a KPI screen that is empty, which is why the loop restarts.
 	// Technicians come from HR (D5): catch up from HR's roster hourly; the
 	// consumer applies HR's employee events in between.
+	var hrDirectory handlers.HRDirectory
 	if hr := clients.NewERP(cfg.UpstreamERP, cfg.AuthTokenURL, cfg.ServiceClientID, cfg.ServiceClientSecret); hr.Enabled() {
+		hrDirectory = hr
 		go runHRTechnicianSyncLoop(ctx, st, hr, cfg.TechnicianDepartments, time.Hour)
 	} else {
 		log.Printf("mes: UPSTREAM_ERP unset — technicians follow HR events only, no roster catch-up")
@@ -197,7 +199,7 @@ func main() {
 		}
 	}
 
-	api := &handlers.API{Cfg: cfg, Store: st, Audit: auditStore, Bus: bus, Pool: pool, Bridge: bridge}
+	api := &handlers.API{Cfg: cfg, Store: st, Audit: auditStore, Bus: bus, Pool: pool, Bridge: bridge, HR: hrDirectory}
 	router := handlers.NewRouter(handlers.RouterDeps{
 		API:          api,
 		Audit:        auditStore,
