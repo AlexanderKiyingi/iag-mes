@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -76,6 +77,19 @@ type PMSchedule struct {
 }
 
 func (s *Store) ListWorkOrders(ctx context.Context, status string, limit int) ([]WorkOrder, error) {
+	return s.ListWorkOrdersOfType(ctx, status, "", limit)
+}
+
+// IsProductionWorkOrderType reports a wo_type the Production app used for its
+// batch records. Work orders belong to maintenance, so no new one is accepted.
+func IsProductionWorkOrderType(woType string) bool {
+	return strings.EqualFold(strings.TrimSpace(woType), "production")
+}
+
+// ListWorkOrdersOfType is ListWorkOrders narrowed to one wo_type (case
+// ignored) when woType is set. The Production app reads its old batch
+// records this way instead of pulling every maintenance job.
+func (s *Store) ListWorkOrdersOfType(ctx context.Context, status, woType string, limit int) ([]WorkOrder, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -83,8 +97,12 @@ func (s *Store) ListWorkOrders(ctx context.Context, status string, limit int) ([
 	      FROM mes_work_orders WHERE 1=1`
 	args := []any{}
 	if status != "" {
-		q += ` AND status = $1`
 		args = append(args, status)
+		q += fmt.Sprintf(` AND status = $%d`, len(args))
+	}
+	if woType != "" {
+		args = append(args, woType)
+		q += fmt.Sprintf(` AND lower(wo_type) = lower($%d)`, len(args))
 	}
 	q += fmt.Sprintf(` ORDER BY due_at NULLS LAST, created_at DESC LIMIT %d`, limit)
 	rows, err := s.pool.Query(ctx, q, args...)
