@@ -43,6 +43,12 @@ type Config struct {
 	UpstreamWarehouse string
 	UpstreamQC        string
 	UpstreamSCM       string
+	// UpstreamERP is HR (iag-erp). MES pulls its technicians from HR's
+	// /department-roster; empty disables the pull (events still apply).
+	UpstreamERP string
+	// TechnicianDepartments are HR department codes whose people are MES
+	// technicians (MES_TECHNICIAN_DEPARTMENTS, comma-separated; default MAINT).
+	TechnicianDepartments []string
 
 	IntegrationsEnabled bool
 	// PMSyncInterval is how often the API server itself runs the
@@ -89,9 +95,11 @@ func Load() (*Config, error) {
 		KafkaQualityTopic:     getenv("KAFKA_QUALITY_TOPIC", "iag.quality"),
 		EventBusEnabled:       strings.EqualFold(getenv("EVENT_BUS_ENABLED", "true"), "true"),
 
-		UpstreamWarehouse: strings.TrimSpace(os.Getenv("UPSTREAM_WAREHOUSE")),
-		UpstreamQC:        strings.TrimSpace(os.Getenv("UPSTREAM_QUALITY_CONTROL")),
-		UpstreamSCM:       strings.TrimSpace(os.Getenv("UPSTREAM_SUPPLY_CHAIN")),
+		UpstreamWarehouse:     strings.TrimSpace(os.Getenv("UPSTREAM_WAREHOUSE")),
+		UpstreamQC:            strings.TrimSpace(os.Getenv("UPSTREAM_QUALITY_CONTROL")),
+		UpstreamSCM:           strings.TrimSpace(os.Getenv("UPSTREAM_SUPPLY_CHAIN")),
+		UpstreamERP:           strings.TrimSpace(os.Getenv("UPSTREAM_ERP")),
+		TechnicianDepartments: splitCodes(getenv("MES_TECHNICIAN_DEPARTMENTS", "MAINT")),
 
 		IntegrationsEnabled:        strings.EqualFold(getenv("INTEGRATIONS_ENABLED", "true"), "true"),
 		PMSyncInterval:             pmSyncInterval(getenv("MES_PM_SYNC_INTERVAL", "1h")),
@@ -191,4 +199,15 @@ func pmSyncInterval(raw string) time.Duration {
 		return time.Minute
 	}
 	return d
+}
+
+// splitCodes turns "MAINT, eng" into ["MAINT", "ENG"].
+func splitCodes(v string) []string {
+	var out []string
+	for _, c := range strings.Split(v, ",") {
+		if c = strings.ToUpper(strings.TrimSpace(c)); c != "" {
+			out = append(out, c)
+		}
+	}
+	return out
 }
