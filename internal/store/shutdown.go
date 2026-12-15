@@ -590,8 +590,8 @@ func (s *Store) SetShutdownJobs(ctx context.Context, code string, in ShutdownJob
 func (s *Store) pmScheduleByID(ctx context.Context, id uuid.UUID) (*PMSchedule, error) {
 	var sch PMSchedule
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, template_id, asset_tag, next_due_at, last_done_at, status FROM mes_pm_schedules WHERE id = $1`, id).Scan(
-		&sch.ID, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status)
+		SELECT id, num, template_id, asset_tag, next_due_at, last_done_at, status FROM mes_pm_schedules WHERE id = $1`, id).Scan(
+		&sch.ID, &sch.Num, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("%w: no preventive schedule %s", ErrBadInput, id)
 	}

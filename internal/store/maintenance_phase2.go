@@ -101,6 +101,12 @@ func (s *Store) createFaultReport(ctx context.Context, in FaultReportInput, repo
 	for k, v := range extra {
 		attrs[k] = v
 	}
+	// The readable number (FR-0001) people use instead of the id; migration 017.
+	var num string
+	if err := s.pool.QueryRow(ctx, `SELECT mes_next_num('FR', 'mes_fault_report_num_seq')`).Scan(&num); err != nil {
+		return nil, fmt.Errorf("number the fault report: %w", err)
+	}
+	attrs["num"] = num
 	alert, err := s.CreateAlert(ctx, Alert{
 		Severity: severity,
 		Source:   tag,
