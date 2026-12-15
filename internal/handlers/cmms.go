@@ -14,7 +14,7 @@ import (
 )
 
 func (a *API) ListWorkOrders(c *gin.Context) {
-	items, err := a.Store.ListWorkOrders(c.Request.Context(), c.Query("status"), queryLimit(c))
+	items, err := a.Store.ListWorkOrdersOfType(c.Request.Context(), c.Query("status"), strings.TrimSpace(c.Query("wo_type")), queryLimit(c))
 	if err != nil {
 		writeStoreError(c, err)
 		return
@@ -51,6 +51,16 @@ func (a *API) CreateWorkOrder(c *gin.Context) {
 		return
 	}
 	body.Status = status
+	// Work orders are maintenance's: raised in the maintenance app, against a
+	// machine. The Production app used to file its batch records here as
+	// wo_type "production"; production is recorded on its own runs now. The
+	// rows already filed stay readable (GET /work-orders?wo_type=production).
+	if store.IsProductionWorkOrderType(body.WOType) {
+		c.JSON(http.StatusConflict, gin.H{
+			"error": "Work orders are raised in maintenance. Record production as a roast batch or packaging run in the Production app.",
+		})
+		return
+	}
 	priority, ok := store.Canonical(store.WorkOrderPriorities, body.Priority)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{
