@@ -65,7 +65,9 @@ type PMTemplate struct {
 }
 
 type PMSchedule struct {
-	ID         uuid.UUID  `json:"id"`
+	ID uuid.UUID `json:"id"`
+	// Num is the readable number (PM-0001) people use instead of the id.
+	Num        string     `json:"num"`
 	TemplateID uuid.UUID  `json:"template_id"`
 	AssetTag   string     `json:"asset_tag"`
 	NextDueAt  time.Time  `json:"next_due_at"`
@@ -457,7 +459,7 @@ func (s *Store) ListPMTemplates(ctx context.Context) ([]PMTemplate, error) {
 }
 
 func (s *Store) ListPMSchedules(ctx context.Context, assetTag string) ([]PMSchedule, error) {
-	q := `SELECT id, template_id, asset_tag, next_due_at, last_done_at, status FROM mes_pm_schedules WHERE 1=1`
+	q := `SELECT id, num, template_id, asset_tag, next_due_at, last_done_at, status FROM mes_pm_schedules WHERE 1=1`
 	args := []any{}
 	if assetTag != "" {
 		q += ` AND asset_tag = $1`
@@ -472,7 +474,7 @@ func (s *Store) ListPMSchedules(ctx context.Context, assetTag string) ([]PMSched
 	var out []PMSchedule
 	for rows.Next() {
 		var sch PMSchedule
-		if err := rows.Scan(&sch.ID, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status); err != nil {
+		if err := rows.Scan(&sch.ID, &sch.Num, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status); err != nil {
 			return nil, err
 		}
 		out = append(out, sch)

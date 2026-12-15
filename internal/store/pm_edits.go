@@ -102,9 +102,9 @@ func (s *Store) PatchPMSchedule(ctx context.Context, id uuid.UUID, patch PMSched
 		    END,
 		    updated_at = NOW()
 		WHERE id = $1
-		RETURNING id, template_id, asset_tag, next_due_at, last_done_at, status`,
+		RETURNING id, num, template_id, asset_tag, next_due_at, last_done_at, status`,
 		id, patch.NextDueAt).Scan(
-		&sch.ID, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status)
+		&sch.ID, &sch.Num, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

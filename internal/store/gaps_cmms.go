@@ -192,9 +192,9 @@ func (s *Store) CreatePMSchedule(ctx context.Context, sch PMSchedule) (*PMSchedu
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO mes_pm_schedules (template_id, asset_tag, next_due_at, status)
 		VALUES ($1,$2,$3,COALESCE(NULLIF($4,''),'scheduled'))
-		RETURNING id, template_id, asset_tag, next_due_at, last_done_at, status`,
+		RETURNING id, num, template_id, asset_tag, next_due_at, last_done_at, status`,
 		sch.TemplateID, sch.AssetTag, sch.NextDueAt, sch.Status).Scan(
-		&sch.ID, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status)
+		&sch.ID, &sch.Num, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +231,7 @@ func (s *Store) GetPMTemplate(ctx context.Context, id uuid.UUID) (*PMTemplate, e
 
 func (s *Store) AdvancePMScheduleAfterComplete(ctx context.Context, scheduleID uuid.UUID) error {
 	schRows, err := s.pool.Query(ctx, `
-		SELECT s.id, s.template_id, s.asset_tag, s.next_due_at, s.last_done_at, s.status, t.interval_days,
+		SELECT s.id, s.num, s.template_id, s.asset_tag, s.next_due_at, s.last_done_at, s.status, t.interval_days,
 		       COALESCE((t.attrs->>'fixed_dates')::boolean, false)
 		FROM mes_pm_schedules s
 		JOIN mes_pm_templates t ON t.id = s.template_id
@@ -246,7 +246,7 @@ func (s *Store) AdvancePMScheduleAfterComplete(ctx context.Context, scheduleID u
 	var sch PMSchedule
 	var intervalDays int
 	var fixed bool
-	if err := schRows.Scan(&sch.ID, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status, &intervalDays, &fixed); err != nil {
+	if err := schRows.Scan(&sch.ID, &sch.Num, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status, &intervalDays, &fixed); err != nil {
 		return err
 	}
 	schRows.Close()
