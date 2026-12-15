@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -25,6 +26,14 @@ type API struct {
 	Bus    *events.Bus
 	Pool   *pgxpool.Pool
 	Bridge *integrations.Bridge
+	// HR is HR's people directory, for claiming technicians. Nil when
+	// UPSTREAM_ERP is unset: the claim routes then answer 503.
+	HR HRDirectory
+}
+
+// HRDirectory is the part of the HR client the technician claim routes use.
+type HRDirectory interface {
+	SearchPeople(ctx context.Context, q, employeeNo string, limit int) ([]map[string]any, error)
 }
 
 func (a *API) Health(c *gin.Context) {

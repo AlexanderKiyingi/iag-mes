@@ -149,6 +149,11 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		// Who a work order can be assigned to. The handler and table existed;
 		// nothing routed to them, so every technician field was free text.
 		v1.GET("/technicians", appmw.RequirePermission("mes.view_work_order"), api.ListTechnicians)
+		// Supervisors add people HR lists to the maintenance team and take
+		// them off it; approve_work_order is the supervisor's permission.
+		v1.GET("/technicians/candidates", appmw.RequirePermission("mes.approve_work_order"), api.TechnicianCandidates)
+		v1.POST("/technicians/claim", appmw.RequirePermission("mes.approve_work_order"), api.ClaimTechnician)
+		v1.POST("/technicians/:id/release", appmw.RequirePermission("mes.approve_work_order"), api.ReleaseTechnician)
 		v1.GET("/maintenance/calendar", appmw.RequirePermission("mes.view_work_order"), api.MaintenanceCalendar)
 		// Every preventive job due over a range — the annual calendar
 		// (internal/store/forecast.go).

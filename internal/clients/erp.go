@@ -7,7 +7,8 @@ import (
 	"strings"
 )
 
-// ERP is HR (iag-erp). MES only reads HR's department roster from it.
+// ERP is HR (iag-erp). MES only reads from it: the department roster, and
+// the people directory maintenance claims technicians from.
 type ERP struct {
 	baseClient
 }
@@ -28,6 +29,28 @@ func (c *ERP) ListDepartmentRoster(ctx context.Context, departments []string, li
 	path := fmt.Sprintf("/api/v1/department-roster?department=%s&limit=%d&offset=%d",
 		url.QueryEscape(strings.Join(departments, ",")), limit, offset)
 	if _, _, err := c.doJSON(ctx, "GET", path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// SearchPeople reads HR's people directory: working people in any
+// department, matching q, or one exact employee number. No personal fields.
+func (c *ERP) SearchPeople(ctx context.Context, q, employeeNo string, limit int) ([]map[string]any, error) {
+	var out struct {
+		Items []map[string]any `json:"items"`
+	}
+	v := url.Values{}
+	if q = strings.TrimSpace(q); q != "" {
+		v.Set("q", q)
+	}
+	if employeeNo = strings.TrimSpace(employeeNo); employeeNo != "" {
+		v.Set("employee_no", employeeNo)
+	}
+	if limit > 0 {
+		v.Set("limit", fmt.Sprint(limit))
+	}
+	if _, _, err := c.doJSON(ctx, "GET", "/api/v1/people-directory?"+v.Encode(), nil, &out); err != nil {
 		return nil, err
 	}
 	return out.Items, nil
