@@ -21,16 +21,28 @@ type WorkOrderPatch struct {
 	Attrs     map[string]any `json:"attrs"`
 }
 
+// NextWorkOrderNum hands out the next WO-<n> from mes_work_order_num_seq
+// (migration 020). nextval() is atomic, so two work orders raised at the same
+// moment get different numbers; MAX+1 used to give them the same one.
+//
+// A caller may also send its own num on POST /work-orders. If someone typed a
+// number the sequence has not reached yet, skip it rather than hand it out a
+// second time and fail on UNIQUE(num).
 func (s *Store) NextWorkOrderNum(ctx context.Context) (string, error) {
-	var maxNum int
-	err := s.pool.QueryRow(ctx, `
-		SELECT COALESCE(MAX(
-			CASE WHEN num ~ '^WO-[0-9]+$' THEN SUBSTRING(num FROM 4)::int ELSE 0 END
-		), 2280) FROM mes_work_orders`).Scan(&maxNum)
-	if err != nil {
-		return "", err
+	for range 1000 {
+		var num string
+		var taken bool
+		err := s.pool.QueryRow(ctx, `
+			SELECT n, EXISTS(SELECT 1 FROM mes_work_orders WHERE num = n)
+			FROM (SELECT 'WO-' || nextval('mes_work_order_num_seq')::text AS n) x`).Scan(&num, &taken)
+		if err != nil {
+			return "", err
+		}
+		if !taken {
+			return num, nil
+		}
 	}
-	return fmt.Sprintf("WO-%d", maxNum+1), nil
+	return "", fmt.Errorf("no free work-order number after 1000 tries")
 }
 
 func (s *Store) PatchWorkOrder(ctx context.Context, num string, patch WorkOrderPatch) (*WorkOrder, error) {
