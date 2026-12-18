@@ -134,6 +134,10 @@ func (s *Store) CreateWorkOrder(ctx context.Context, wo WorkOrder) (*WorkOrder, 
 		&wo.ID, &wo.Num, &wo.Title, &wo.AssetTag, &wo.WOType, &wo.Priority, &wo.Status,
 		&wo.Assignee, &wo.DueAt, &wo.CompletedAt, &attrs, &wo.CreatedAt, &wo.UpdatedAt)
 	if err != nil {
+		// A num the caller chose that is already in use: say so (409), not 500.
+		if _, ok := IsUniqueViolation(err); ok {
+			return nil, fmt.Errorf("%w: work order %s already exists", ErrConflict, wo.Num)
+		}
 		return nil, err
 	}
 	wo.Attrs = scanAttrs(attrs)

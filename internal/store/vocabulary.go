@@ -94,3 +94,12 @@ func IsCheckViolation(err error) (string, bool) {
 	}
 	return "", false
 }
+
+// IsUniqueViolation reports a row a UNIQUE constraint refused (SQLSTATE 23505).
+func IsUniqueViolation(err error) (string, bool) {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return pgErr.ConstraintName, true
+	}
+	return "", false
+}
