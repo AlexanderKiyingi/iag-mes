@@ -50,9 +50,11 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.GET("/platform/status", appmw.RequireStaff(), api.PlatformStatus)
 		v1.GET("/bootstrap", appmw.RequirePermission("mes.view_overview"), api.Bootstrap)
 
-		v1.GET("/plants", appmw.RequirePermission("mes.view_plant"), api.ListPlants)
+		// Service callers (iag-production plant validation / drift) use
+		// RequireServiceOrPermission — S2S tokens do not carry mes.view_plant.
+		v1.GET("/plants", appmw.RequireServiceOrPermission("mes.view_plant"), api.ListPlants)
 		v1.POST("/plants", appmw.RequirePermission("mes.change_plant"), api.CreatePlant)
-		v1.GET("/plants/:code", appmw.RequirePermission("mes.view_plant"), api.GetPlant)
+		v1.GET("/plants/:code", appmw.RequireServiceOrPermission("mes.view_plant"), api.GetPlant)
 		// 014 — a factory had no edit path at all, so the three that already
 		// existed could never be given an address or a pin on a map.
 		v1.PATCH("/plants/:code", appmw.RequirePermission("mes.change_plant"), api.PatchPlant)
@@ -82,6 +84,12 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.GET("/telemetry/history", appmw.RequirePermission("mes.view_telemetry"), api.ListTelemetryHistory)
 		v1.POST("/telemetry/ingest", appmw.RequirePermission("mes.change_asset"), api.IngestTelemetryBatch)
 		v1.POST("/assets/:tag/telemetry", appmw.RequirePermission("mes.change_asset"), api.UpsertTelemetry)
+
+		// Device-ingested hypertable reads (mes_machine_telemetry / OEE daily).
+		// Register before :tag/telemetry siblings that share the assets prefix.
+		v1.GET("/assets/:tag/machine-readings/latest", appmw.RequirePermission("mes.view_telemetry"), api.LatestMachineReading)
+		v1.GET("/assets/:tag/machine-readings", appmw.RequirePermission("mes.view_telemetry"), api.TrackMachineReadings)
+		v1.GET("/assets/:tag/machine-oee", appmw.RequirePermission("mes.view_telemetry"), api.ListMachineOEE)
 
 		// Machine-telemetry device registry (edge/machine-telemetry). Keys issued
 		// here authenticate POST /api/iot/readings on the ingest service.
