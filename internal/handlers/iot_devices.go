@@ -136,31 +136,76 @@ func (a *API) RotateIoTDeviceKey(c *gin.Context) {
 }
 
 // MachineTelemetryIngestionGuide tells operators where relays should POST.
+// Mirrors Fleet's ingestion guide: never invent a reachable URL when none is
+// configured — that programs devices against a hostname that resolves nowhere.
 func (a *API) MachineTelemetryIngestionGuide(c *gin.Context) {
-	base := strings.TrimRight(strings.TrimSpace(os.Getenv("MACHINE_TELEMETRY_INGEST_URL")), "/")
-	if base == "" {
-		base = strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_GATEWAY_ORIGIN")), "/")
-		if base != "" {
-			base += "/api/v1/mes/api/iot/readings"
-		}
+	ingestBase := strings.TrimRight(strings.TrimSpace(os.Getenv("MACHINE_TELEMETRY_INGEST_URL")), "/")
+	configured := ingestBase != ""
+	httpBlock := gin.H{"configured": configured}
+	if !configured {
+		httpBlock["error"] = "MACHINE_TELEMETRY_INGEST_URL is not set on this deployment — " +
+			"no HTTP ingest address to give out. Set it to the base a device should " +
+			"POST to: the API gateway's mes prefix when ingest sits behind the " +
+			"gateway (the gateway already routes /api/v1/mes/api/iot/readings to it " +
+			"and allows POST unauthenticated, so the device's own API key is what " +
+			"authenticates), or the ingest service's own public origin when it is " +
+			"exposed directly."
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"service":     "machine-telemetry",
-		"httpPath":    "/api/iot/readings",
-		"publicUrl":   base,
-		"auth":        "Authorization: Bearer <device-api-key>",
-		"batchLimit":  1000,
-		"contentType": "application/json",
-		"sample": gin.H{
-			"assetTag":     "MCH-001",
-			"ts":           "2026-06-13T08:30:00Z",
-			"state":        "running",
-			"goodCount":    980,
-			"rejectCount":  20,
-			"cycleCount":   1000,
-			"temperatureC": 64.5,
+		"service": "machine-telemetry",
+		"http": mergeMachineIngestHTTP(httpBlock, configured, ingestBase, gin.H{
+			"method":      "POST",
+			"contentType": "application/json",
+			"authorization": gin.H{
+				"scheme": "Bearer",
+				"hint":   "Plaintext API key issued on device create or rotate-key; only the SHA-256 digest is stored.",
+			},
+			"maxBatch": 1000,
+			"bodyShape": gin.H{
+				"single":         "object or array of objects",
+				"assetTag":       "optional when the device row has a default asset binding (required otherwise)",
+				"requiredFields": []string{"state"},
+				"optionalFields": []string{
+					"ts", "spindleRpm", "feedRate", "temperatureC", "vibrationMmS",
+					"pressureBar", "powerKw", "goodCount", "rejectCount", "cycleCount",
+					"faultCode", "raw",
+				},
+			},
+			"sample": []map[string]any{{
+				"assetTag": "MCH-001", "ts": "2026-06-13T08:30:00Z",
+				"state": "running", "goodCount": 980, "rejectCount": 20,
+				"cycleCount": 1000, "temperatureC": 64.5,
+			}},
+		}),
+		"mtp": gin.H{
+			"tcpPort": 5037,
+			"note":    "Binary Machine Telemetry Protocol — see edge/machine-telemetry README.",
 		},
-		"mtpTcpPort": 5037,
-		"note":       "Register a device with issueKey=true, bind assetTag to a mes_assets.tag, then POST readings with the returned apiKey.",
+		"reads": gin.H{
+			"latest":   "GET /api/v1/assets/:tag/machine-readings/latest",
+			"track":    "GET /api/v1/assets/:tag/machine-readings?from=&to=&limit=&after=",
+			"oeeDaily": "GET /api/v1/assets/:tag/machine-oee?from=&to=",
+		},
+		"note": "Register a device with issueKey=true, bind assetTag to a mes_assets.tag, then POST readings with the returned apiKey.",
 	})
+}
+
+func mergeMachineIngestHTTP(head gin.H, configured bool, base string, body gin.H) gin.H {
+	out := gin.H{}
+	for k, v := range head {
+		out[k] = v
+	}
+	for k, v := range body {
+		out[k] = v
+	}
+	if configured {
+		// /api/iot/readings is the path that also exists on the API gateway
+		// (prefix /api/v1/mes/api/iot/readings). /v1/readings is ingest-direct only.
+		out["url"] = base + "/api/iot/readings"
+		out["directPath"] = base + "/v1/readings"
+		out["directPathNote"] = "Served only by a directly-exposed ingest; " +
+			"the API gateway does not route it. Use `url` unless you are " +
+			"posting straight at the ingest service."
+	}
+	return out
 }

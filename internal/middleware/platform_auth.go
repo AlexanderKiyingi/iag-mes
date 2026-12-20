@@ -3,7 +3,9 @@ package middleware
 import (
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
 
 	"github.com/alvor-technologies/iag-platform-go/apierr"
 	"github.com/alvor-technologies/iag-platform-go/authclient"
@@ -114,6 +116,52 @@ func PlatformClaims(c *gin.Context) (*authclient.Claims, bool) {
 	}
 	cl, ok := v.(*authclient.Claims)
 	return cl, ok
+}
+
+// RequireServiceOrPermission admits trusted peer services (e.g. iag-production
+// validating plant_code) that carry only platform.add_servicecall, and falls
+// back to the named permission for human tokens. MES_SERVICE_CALLERS is the
+// allow-list; unset or empty means only iag-production and iag-quality-control,
+// never "any service".
+func RequireServiceOrPermission(code string) gin.HandlerFunc {
+	permGuard := RequirePermission(code)
+	return func(c *gin.Context) {
+		if claims, ok := PlatformClaims(c); ok && claims.IsService() && serviceCallerAllowed(claims.ClientID) {
+			c.Next()
+			return
+		}
+		permGuard(c)
+	}
+}
+
+func serviceCallerAllowed(clientID string) bool {
+	_, ok := serviceCallerAllowList()[clientID]
+	return ok
+}
+
+// defaultServiceCallers applies when MES_SERVICE_CALLERS is unset.
+var defaultServiceCallers = []string{"iag-production", "iag-quality-control"}
+
+var (
+	serviceCallerOnce sync.Once
+	serviceCallerSet  map[string]struct{}
+)
+
+func serviceCallerAllowList() map[string]struct{} {
+	serviceCallerOnce.Do(func() {
+		serviceCallerSet = map[string]struct{}{}
+		for _, id := range strings.Split(os.Getenv("MES_SERVICE_CALLERS"), ",") {
+			if t := strings.TrimSpace(id); t != "" {
+				serviceCallerSet[t] = struct{}{}
+			}
+		}
+		if len(serviceCallerSet) == 0 {
+			for _, id := range defaultServiceCallers {
+				serviceCallerSet[id] = struct{}{}
+			}
+		}
+	})
+	return serviceCallerSet
 }
 
 func RequirePermission(code string) gin.HandlerFunc {
