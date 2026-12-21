@@ -16,17 +16,19 @@ func (s *Store) InsertTelemetryPoint(ctx context.Context, p TelemetryPoint) erro
 		return err
 	}
 	defer tx.Rollback(ctx)
+	s.prepareReading(ctx, &p)
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO mes_telemetry_timeseries (asset_tag, metric, value, unit, recorded_at)
-		VALUES ($1,$2,$3,$4,COALESCE($5,NOW()))`,
-		p.AssetTag, p.Metric, p.Value, p.Unit, p.RecordedAt); err != nil {
+		INSERT INTO mes_telemetry_timeseries (asset_tag, metric, value, unit, recorded_at, value_normalised, unit_normalised)
+		VALUES ($1,$2,$3,$4,COALESCE($5,NOW()),$6,$7)`,
+		p.AssetTag, p.Metric, p.Value, p.Unit, p.RecordedAt, p.ValueNormalised, p.UnitNormalised); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO mes_asset_telemetry_latest (asset_tag, metric, value, unit, recorded_at)
-		VALUES ($1,$2,$3,$4,COALESCE($5,NOW()))
-		ON CONFLICT (asset_tag, metric) DO UPDATE SET value=EXCLUDED.value, unit=EXCLUDED.unit, recorded_at=EXCLUDED.recorded_at`,
-		p.AssetTag, p.Metric, p.Value, p.Unit, p.RecordedAt); err != nil {
+		INSERT INTO mes_asset_telemetry_latest (asset_tag, metric, value, unit, recorded_at, value_normalised, unit_normalised)
+		VALUES ($1,$2,$3,$4,COALESCE($5,NOW()),$6,$7)
+		ON CONFLICT (asset_tag, metric) DO UPDATE SET value=EXCLUDED.value, unit=EXCLUDED.unit, recorded_at=EXCLUDED.recorded_at,
+		  value_normalised=EXCLUDED.value_normalised, unit_normalised=EXCLUDED.unit_normalised`,
+		p.AssetTag, p.Metric, p.Value, p.Unit, p.RecordedAt, p.ValueNormalised, p.UnitNormalised); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -36,7 +38,7 @@ func (s *Store) ListTelemetryHistory(ctx context.Context, assetTag, metric strin
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	q := `SELECT asset_tag, metric, value, unit, recorded_at FROM mes_telemetry_timeseries WHERE recorded_at >= $1`
+	q := `SELECT asset_tag, metric, value, unit, recorded_at, value_normalised, unit_normalised FROM mes_telemetry_timeseries WHERE recorded_at >= $1`
 	args := []any{since}
 	n := 2
 	if assetTag != "" {
@@ -58,7 +60,7 @@ func (s *Store) ListTelemetryHistory(ctx context.Context, assetTag, metric strin
 	var out []TelemetryPoint
 	for rows.Next() {
 		var p TelemetryPoint
-		if err := rows.Scan(&p.AssetTag, &p.Metric, &p.Value, &p.Unit, &p.RecordedAt); err != nil {
+		if err := rows.Scan(&p.AssetTag, &p.Metric, &p.Value, &p.Unit, &p.RecordedAt, &p.ValueNormalised, &p.UnitNormalised); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
