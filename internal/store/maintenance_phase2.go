@@ -811,7 +811,7 @@ type MeterReadingInput struct {
 
 func (s *Store) latestMeter(ctx context.Context, tag string, at *time.Time) (*TelemetryPoint, error) {
 	var p TelemetryPoint
-	q := `SELECT asset_tag, metric, value, unit, recorded_at FROM mes_telemetry_timeseries
+	q := `SELECT asset_tag, metric, COALESCE(value_normalised, value), unit, recorded_at FROM mes_telemetry_timeseries
 	      WHERE asset_tag = $1 AND metric = $2`
 	args := []any{tag, MeterMetric}
 	if at != nil {
@@ -909,7 +909,7 @@ func (s *Store) MeterStatusFor(ctx context.Context, sch PMSchedule, tpl PMTempla
 	if base == nil {
 		var p TelemetryPoint
 		err := s.pool.QueryRow(ctx, `
-			SELECT asset_tag, metric, value, unit, recorded_at FROM mes_telemetry_timeseries
+			SELECT asset_tag, metric, COALESCE(value_normalised, value), unit, recorded_at FROM mes_telemetry_timeseries
 			WHERE asset_tag = $1 AND metric = $2 AND ($3::timestamptz IS NULL OR recorded_at >= $3)
 			ORDER BY recorded_at ASC LIMIT 1`, sch.AssetTag, MeterMetric, sch.LastDoneAt).Scan(
 			&p.AssetTag, &p.Metric, &p.Value, &p.Unit, &p.RecordedAt)

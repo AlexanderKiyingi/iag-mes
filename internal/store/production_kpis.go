@@ -102,7 +102,7 @@ func (s *Store) ApplyProductionRollup(ctx context.Context, ev *RolledUpEvent) (i
 			INSERT INTO mes_kpi_definitions (code, name, category, unit, direction)
 			VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, unit = EXCLUDED.unit`,
-			code, name, category, meta.Unit, direction)
+			code, name, category, canonicalUnit(meta.Unit), direction)
 		return err
 	}
 	upsert := func(code, scopeType, scopeKey, plant string, start, end time.Time, value float64, target *float64, status string) error {

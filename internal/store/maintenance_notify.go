@@ -172,7 +172,7 @@ func (s *Store) EvaluateConditionRules(ctx context.Context, now time.Time) (int,
 			continue
 		}
 		for _, p := range points {
-			if p.Metric != metric || now.Sub(p.RecordedAt) > SensorReadingMaxAge || !breaches(p.Value, op, threshold) {
+			if p.Metric != metric || now.Sub(p.RecordedAt) > SensorReadingMaxAge || !breaches(p.EffectiveValue(), op, threshold) {
 				continue
 			}
 			var open bool
@@ -187,17 +187,20 @@ func (s *Store) EvaluateConditionRules(ctx context.Context, now time.Time) (int,
 				continue
 			}
 			unit := p.Unit
+			if p.ValueNormalised != nil {
+				unit = p.UnitNormalised
+			}
 			if unit != "" {
 				unit = " " + unit
 			}
 			_, err := s.createFaultReport(ctx, FaultReportInput{
 				AssetTag:    p.AssetTag,
-				Title:       fmt.Sprintf("%s: %s %.2f%s (rule %s)", rule.Name, metric, p.Value, unit, rule.Condition),
+				Title:       fmt.Sprintf("%s: %s %.2f%s (rule %s)", rule.Name, metric, p.EffectiveValue(), unit, rule.Condition),
 				Description: fmt.Sprintf("Raised by sensor rule %s from the reading at %s.", rule.Code, p.RecordedAt.UTC().Format(time.RFC3339)),
 				Severity:    rule.Severity,
 			}, "Sensor rule "+rule.Code, map[string]any{
 				"rule_code": rule.Code,
-				"reading":   p.Value,
+				"reading":   p.EffectiveValue(),
 				"metric":    metric,
 				"read_at":   p.RecordedAt.UTC().Format(time.RFC3339),
 			})

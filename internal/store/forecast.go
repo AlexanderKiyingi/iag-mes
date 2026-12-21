@@ -152,11 +152,11 @@ func projectSchedule(next time.Time, intervalDays int, fixed bool, hoursFirst ti
 func (s *Store) meterRate(ctx context.Context, tag string, now time.Time) (rate float64, ok bool, err error) {
 	var first, last *TelemetryPoint
 	rows, err := s.pool.Query(ctx, `
-		(SELECT value, recorded_at FROM mes_telemetry_timeseries
+		(SELECT COALESCE(value_normalised, value), recorded_at FROM mes_telemetry_timeseries
 		  WHERE asset_tag = $1 AND metric = $2 AND recorded_at >= $3 AND recorded_at <= $4
 		  ORDER BY recorded_at ASC LIMIT 1)
 		UNION ALL
-		(SELECT value, recorded_at FROM mes_telemetry_timeseries
+		(SELECT COALESCE(value_normalised, value), recorded_at FROM mes_telemetry_timeseries
 		  WHERE asset_tag = $1 AND metric = $2 AND recorded_at >= $3 AND recorded_at <= $4
 		  ORDER BY recorded_at DESC LIMIT 1)`, tag, MeterMetric, now.Add(-meterRateWindow), now)
 	if err != nil {
