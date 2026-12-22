@@ -135,3 +135,7 @@ Gateway edge RBAC: `mesViewPermissions` / `mesMutatePermissions` in `shared/serv
 | `004_integrations_telemetry.sql` | Telemetry history, integration audit, energy, ERP queue (queue retired in 011) |
 
 Registry: [`subrepos.json`](../../../subrepos.json)
+
+## Unit catalogue follows Finance
+
+Unit labels (`%`, `°C`, …) are canonicalised with the shared `uom` package. Set `UPSTREAM_FINANCE` (Finance's base URL) and the service loads Finance's units and aliases from `GET /v1/units?include_retired=true` at start and every `UNITS_REFRESH_INTERVAL` (default `15m`), using the service token (audience `iag.finance`). A failed load keeps the last good list; unset, only the built-in list is used. A label still unknown keeps no normalised value (the reading stays as reported).
