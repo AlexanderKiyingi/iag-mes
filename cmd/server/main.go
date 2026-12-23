@@ -14,6 +14,7 @@ import (
 	"github.com/alvor-technologies/iag-platform-go/authclient"
 	platformotel "github.com/alvor-technologies/iag-platform-go/otel"
 
+	"iag-mes/backend/internal/approvals"
 	"iag-mes/backend/internal/auditlog"
 	"iag-mes/backend/internal/clients"
 	"iag-mes/backend/internal/config"
@@ -199,7 +200,22 @@ func main() {
 		}
 	}
 
-	api := &handlers.API{Cfg: cfg, Store: st, Audit: auditStore, Bus: bus, Pool: pool, Bridge: bridge, HR: hrDirectory}
+	var approvalGates *approvals.Gates
+	if cfg.ApprovalChainsFromDB {
+		// A chainstore that cannot start would leave the approvals on rules
+		// nobody is editing any more; refuse to start instead of guessing.
+		seedCtx, seedCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		var gerr error
+		approvalGates, gerr = approvals.New(seedCtx, pool)
+		seedCancel()
+		if gerr != nil {
+			slog.Error("approval chains: cannot start", "err", gerr)
+			os.Exit(1)
+		}
+		slog.Info("approval chains: stored chains on (APPROVAL_CHAINS_FROM_DB)")
+	}
+
+	api := &handlers.API{Chains: approvalGates, Cfg: cfg, Store: st, Audit: auditStore, Bus: bus, Pool: pool, Bridge: bridge, HR: hrDirectory}
 	router := handlers.NewRouter(handlers.RouterDeps{
 		API:          api,
 		Audit:        auditStore,

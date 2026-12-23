@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"iag-mes/backend/internal/approvals"
 	"iag-mes/backend/internal/auditlog"
 	"iag-mes/backend/internal/config"
 	"iag-mes/backend/internal/db"
@@ -20,6 +21,9 @@ import (
 )
 
 type API struct {
+	// Chains runs the work-order approval and the supervisor's check on stored
+	// chains. nil = the permission-gated verbs MES has always had.
+	Chains *approvals.Gates
 	Cfg    *config.Config
 	Store  *store.Store
 	Audit  *auditlog.Store

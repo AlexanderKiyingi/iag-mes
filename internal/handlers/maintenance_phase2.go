@@ -110,6 +110,10 @@ func (a *API) signoff(role string) gin.HandlerFunc {
 				return
 			}
 		}
+		if a.Chains != nil && role == "supervisor" {
+			a.supervisorSignoffOnChain(c, sig)
+			return
+		}
 		item, err := a.Store.Signoff(c.Request.Context(), c.Param("num"), role, appmw.ActorName(c), sig)
 		if err != nil {
 			writeStoreError(c, err)
@@ -191,6 +195,10 @@ func (a *API) decideApproval(approve bool) gin.HandlerFunc {
 			Reason string `json:"reason"`
 		}
 		_ = c.ShouldBindJSON(&body)
+		if a.Chains != nil {
+			a.decideApprovalOnChain(c, approve, body.Reason)
+			return
+		}
 		item, err := a.Store.DecideApproval(c.Request.Context(), c.Param("num"), approve, body.Reason, appmw.ActorName(c))
 		if err != nil {
 			writeStoreError(c, err)

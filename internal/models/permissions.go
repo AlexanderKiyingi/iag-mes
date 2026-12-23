@@ -15,6 +15,7 @@ func PermissionDescriptors() []PermissionDescriptor {
 		{"mes.change_asset", "Create or update assets"},
 		{"mes.add_work_order", "Create work orders"},
 		{"mes.change_work_order", "Update work orders"},
+		{"mes.manage_approval_chains", "Change who approves work orders and checks finished work, and in what order"},
 		{"mes.complete_work_order", "Complete work orders"},
 		{"mes.view_downtime", "View downtime events"},
 		{"mes.add_downtime", "Log downtime events"},

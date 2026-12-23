@@ -99,6 +99,7 @@ func (a *API) CreateWorkOrder(c *gin.Context) {
 	}
 	a.Store.MarkInstallationStarted(c.Request.Context(), item)
 	if appr, _ := item.Attrs["approval"].(map[string]any); appr != nil && appr["state"] == "pending" {
+		a.startApprovalWalk(c.Request.Context(), item, actor)
 		a.Store.Notify(c.Request.Context(), store.Notice{
 			Audience: store.AudienceApprovals,
 			Title:    item.Num + " needs approval",

@@ -506,13 +506,27 @@ func (p PaperSignature) entry(actor string, now time.Time) (map[string]any, erro
 // checked it (supervisor, after completion). Without a paper signature the
 // signer is the person signed in.
 func (s *Store) Signoff(ctx context.Context, num, role, actor string, paper ...PaperSignature) (*WorkOrder, error) {
+	item, _, err := s.SignoffVia(ctx, num, role, actor, nil, paper...)
+	return item, err
+}
+
+// SignoffGate decides whether a sign-off that passed every check is written
+// now. It is handed the work order and the write; it calls the write when the
+// sign-off is complete and reports done=false when it is not (a chain with
+// desks still to sign). MES uses it to run the supervisor's check on a chain.
+type SignoffGate func(wo *WorkOrder, technician string, write func(context.Context) error) (done bool, err error)
+
+// SignoffVia is Signoff with a gate between the checks and the write. A nil
+// gate writes at once. pending is true when the gate held the write back, and
+// the returned work order is then the one as it stands.
+func (s *Store) SignoffVia(ctx context.Context, num, role, actor string, gate SignoffGate, paper ...PaperSignature) (item *WorkOrder, pending bool, err error) {
 	var sig PaperSignature
 	if len(paper) > 0 {
 		sig = paper[0]
 	}
 	wo, err := s.GetWorkOrder(ctx, num)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	signoff, _ := wo.Attrs["signoff"].(map[string]any)
 	if signoff == nil {
@@ -520,27 +534,47 @@ func (s *Store) Signoff(ctx context.Context, num, role, actor string, paper ...P
 	}
 	entry, err := sig.entry(actor, time.Now().UTC())
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	technician := ""
 	switch role {
 	case "technician":
 		if wo.Status == "completed" || wo.Status == "cancelled" {
-			return nil, fmt.Errorf("%w: work order %s is already %s", ErrConflict, num, wo.Status)
+			return nil, false, fmt.Errorf("%w: work order %s is already %s", ErrConflict, num, wo.Status)
 		}
 		signoff["technician"] = entry
 	case "supervisor":
 		if wo.Status != "completed" {
-			return nil, fmt.Errorf("%w: a supervisor checks the work once it is completed", ErrConflict)
+			return nil, false, fmt.Errorf("%w: a supervisor checks the work once it is completed", ErrConflict)
 		}
 		tech, _ := signoff["technician"].(map[string]any)
-		if by, _ := tech["by"].(string); by != "" && strings.EqualFold(by, entry["by"].(string)) {
-			return nil, fmt.Errorf("%w: the technician who did the work cannot also check it", ErrConflict)
+		technician, _ = tech["by"].(string)
+		if technician != "" && strings.EqualFold(technician, entry["by"].(string)) {
+			return nil, false, fmt.Errorf("%w: the technician who did the work cannot also check it", ErrConflict)
 		}
 		signoff["supervisor"] = entry
 	default:
-		return nil, fmt.Errorf("%w: role must be technician or supervisor", ErrBadInput)
+		return nil, false, fmt.Errorf("%w: role must be technician or supervisor", ErrBadInput)
 	}
-	return s.PatchWorkOrder(ctx, num, WorkOrderPatch{Attrs: map[string]any{"signoff": signoff}})
+	write := func(ctx context.Context) error {
+		var err error
+		item, err = s.PatchWorkOrder(ctx, num, WorkOrderPatch{Attrs: map[string]any{"signoff": signoff}})
+		return err
+	}
+	if gate == nil {
+		if err := write(ctx); err != nil {
+			return nil, false, err
+		}
+		return item, false, nil
+	}
+	done, err := gate(wo, technician, write)
+	if err != nil {
+		return nil, false, err
+	}
+	if !done {
+		return wo, true, nil
+	}
+	return item, false, nil
 }
 
 /* ───────────────────────────── failure codes ───────────────────────────── */
@@ -718,17 +752,47 @@ func (s *Store) DecideApproval(ctx context.Context, num string, approve bool, re
 	if err != nil {
 		return nil, err
 	}
+	if err := CheckApprovalDecision(wo, approve, reason, actor); err != nil {
+		return nil, err
+	}
+	return s.ApplyApprovalDecision(ctx, wo, approve, reason, actor)
+}
+
+// CheckApprovalDecision is what must hold before anyone decides: the work order
+// is waiting for approval, the person deciding is not the one who raised it,
+// and a refusal says why. They are rules about the record, not about who may
+// sit at a desk, so they run whatever chain is in force.
+func CheckApprovalDecision(wo *WorkOrder, approve bool, reason, actor string) error {
 	a, _ := wo.Attrs["approval"].(map[string]any)
 	if a == nil || a["state"] != "pending" {
-		return nil, fmt.Errorf("%w: work order %s is not waiting for approval", ErrConflict, num)
+		return fmt.Errorf("%w: work order %s is not waiting for approval", ErrConflict, wo.Num)
 	}
 	if by, _ := a["requested_by"].(string); by != "" && strings.EqualFold(by, actor) {
-		return nil, fmt.Errorf("%w: the person who raised a work order cannot approve it", ErrConflict)
+		return fmt.Errorf("%w: the person who raised a work order cannot approve it", ErrConflict)
 	}
+	if !approve && strings.TrimSpace(reason) == "" {
+		return fmt.Errorf("%w: say why the work is not approved", ErrBadInput)
+	}
+	return nil
+}
+
+// ApprovalRequester is who raised a work order that is waiting for approval.
+func ApprovalRequester(wo *WorkOrder) string {
+	a, _ := wo.Attrs["approval"].(map[string]any)
+	by, _ := a["requested_by"].(string)
+	return by
+}
+
+// EstimatedCost is the estimate on a work order, which the factory's threshold
+// is compared with.
+func EstimatedCost(wo *WorkOrder) float64 { return estimatedCostOf(wo.Attrs) }
+
+// ApplyApprovalDecision writes an approval or refusal onto a work order whose
+// decision has already been checked (and, on a chain, whose last desk has
+// signed). A refusal cancels the work order.
+func (s *Store) ApplyApprovalDecision(ctx context.Context, wo *WorkOrder, approve bool, reason, actor string) (*WorkOrder, error) {
+	a, _ := wo.Attrs["approval"].(map[string]any)
 	reason = strings.TrimSpace(reason)
-	if !approve && reason == "" {
-		return nil, fmt.Errorf("%w: say why the work is not approved", ErrBadInput)
-	}
 	a["state"] = map[bool]string{true: "approved", false: "rejected"}[approve]
 	a["decided_by"] = actor
 	a["decided_at"] = time.Now().UTC().Format(time.RFC3339)
@@ -740,7 +804,7 @@ func (s *Store) DecideApproval(ctx context.Context, num string, approve bool, re
 		cancelled := "cancelled"
 		patch.Status = &cancelled
 	}
-	return s.PatchWorkOrder(ctx, num, patch)
+	return s.PatchWorkOrder(ctx, wo.Num, patch)
 }
 
 // CheckStart refuses to start work that is still waiting for approval.
