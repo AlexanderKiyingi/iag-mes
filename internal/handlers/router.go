@@ -213,6 +213,7 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 				adminRead.GET("/monitoring/summary", api.MonitoringSummary)
 				adminRead.GET("/monitoring/activity", api.MonitoringActivity)
 				adminRead.GET("/config", api.AdminConfig)
+				adminRead.GET("/settings", gin.WrapF(SettingsRegistry(api.Cfg).Handler()))
 				adminRead.GET("/integrations/calls", api.ListIntegrationCalls)
 			}
 
