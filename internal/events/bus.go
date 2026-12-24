@@ -145,6 +145,10 @@ func (b *Bus) PublishAlert(ctx context.Context, channel, recipient, templateID s
 	}, key)
 }
 
+// NotifyChannel is the channel alerts go out on (NOTIFY_CHANNEL, default
+// "email"), for the settings report.
+func NotifyChannel() string { return defaultNotifyChannel() }
+
 func defaultNotifyChannel() string {
 	if ch := strings.TrimSpace(os.Getenv("NOTIFY_CHANNEL")); ch != "" {
 		return ch

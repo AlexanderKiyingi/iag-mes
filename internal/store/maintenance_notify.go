@@ -50,6 +50,9 @@ func noticesOn() bool {
 	return !strings.EqualFold(strings.TrimSpace(os.Getenv("NOTIFY_MAINTENANCE")), "off")
 }
 
+// NoticesOn is noticesOn, exported for the settings report.
+func NoticesOn() bool { return noticesOn() }
+
 // Notify publishes the notice to the in-app inbox and by email. Templates
 // are the notifications service's seeded ones: alert-in-app {Title, Message}
 // and mes.alert {Title, Body}.
