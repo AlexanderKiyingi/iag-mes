@@ -118,6 +118,9 @@ func main() {
 		log.Printf("mes: UPSTREAM_ERP unset — technicians follow HR events only, no roster catch-up")
 	}
 
+	// Units come from Finance's catalogue when UPSTREAM_FINANCE is set.
+	go clients.StartUnitRefresh(ctx, cfg.UpstreamFinance, cfg.AuthTokenURL, cfg.ServiceClientID, cfg.ServiceClientSecret, cfg.UnitsRefreshInterval, slog.Default())
+
 	if len(cfg.KafkaBrokers) > 0 {
 		kc := consumer.New(consumer.Config{
 			Brokers:          cfg.KafkaBrokers,

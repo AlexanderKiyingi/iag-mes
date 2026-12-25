@@ -53,6 +53,10 @@ type Config struct {
 	// UpstreamERP is HR (iag-erp). MES pulls its technicians from HR's
 	// /department-roster; empty disables the pull (events still apply).
 	UpstreamERP string
+	// UpstreamFinance is Finance's base URL (UPSTREAM_FINANCE). Set, the unit
+	// catalogue follows Finance's units table; unset, the built-in list is used.
+	UpstreamFinance      string
+	UnitsRefreshInterval time.Duration
 	// TechnicianDepartments are HR department codes whose people are MES
 	// technicians (MES_TECHNICIAN_DEPARTMENTS, comma-separated; default MAINT).
 	TechnicianDepartments []string
@@ -107,6 +111,8 @@ func Load() (*Config, error) {
 		UpstreamQC:            strings.TrimSpace(os.Getenv("UPSTREAM_QUALITY_CONTROL")),
 		UpstreamSCM:           strings.TrimSpace(os.Getenv("UPSTREAM_SUPPLY_CHAIN")),
 		UpstreamERP:           strings.TrimSpace(os.Getenv("UPSTREAM_ERP")),
+		UpstreamFinance:       strings.TrimSpace(os.Getenv("UPSTREAM_FINANCE")),
+		UnitsRefreshInterval:  unitsInterval(getenv("UNITS_REFRESH_INTERVAL", "15m")),
 		TechnicianDepartments: splitCodes(getenv("MES_TECHNICIAN_DEPARTMENTS", "MAINT")),
 
 		IntegrationsEnabled:        strings.EqualFold(getenv("INTEGRATIONS_ENABLED", "true"), "true"),
@@ -218,4 +224,11 @@ func splitCodes(v string) []string {
 		}
 	}
 	return out
+}
+
+func unitsInterval(raw string) time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(raw)); err == nil && d > 0 {
+		return d
+	}
+	return 15 * time.Minute
 }
