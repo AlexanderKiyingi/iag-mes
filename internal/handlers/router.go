@@ -112,15 +112,16 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.POST("/work-orders/:num/signoff/technician", appmw.RequirePermission("mes.change_work_order"), api.signoff("technician"))
 		// Approving work and checking finished work are supervisor acts:
 		// technicians hold complete_work_order, so it cannot stand in here.
-		v1.POST("/work-orders/:num/signoff/supervisor", appmw.RequirePermission("mes.approve_work_order"), api.signoff("supervisor"))
+		v1.POST("/work-orders/:num/signoff/supervisor", gateGuard(api.Chains, "mes.approve_work_order"), api.signoff("supervisor"))
 		// Commissioning handover: installer, engineering, production
 		// (internal/store/installation.go). A production user may sign for
 		// production with mes.report_fault; the other two are maintenance's.
 		v1.POST("/work-orders/:num/handover/:party", handoverPermission(), api.SignHandover)
 		v1.POST("/work-orders/:num/failure", appmw.RequirePermission("mes.change_work_order"), api.SetFailure)
-		v1.POST("/work-orders/:num/approve", appmw.RequirePermission("mes.approve_work_order"), api.decideApproval(true))
-		v1.POST("/work-orders/:num/reject", appmw.RequirePermission("mes.approve_work_order"), api.decideApproval(false))
+		v1.POST("/work-orders/:num/approve", gateGuard(api.Chains, "mes.approve_work_order"), api.decideApproval(true))
+		v1.POST("/work-orders/:num/reject", gateGuard(api.Chains, "mes.approve_work_order"), api.decideApproval(false))
 		v1.DELETE("/work-orders/:num", appmw.RequirePermission("mes.change_work_order"), api.DeleteWorkOrder)
+		api.MountApprovalChains(v1)
 		v1.GET("/failure-codes", appmw.RequirePermission("mes.view_work_order"), api.ListFailureCodes)
 		// Faults reported from the floor. Anyone who may raise work, or a
 		// production user given mes.report_fault, can report one.

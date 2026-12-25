@@ -191,6 +191,22 @@ func RequirePermission(code string) gin.HandlerFunc {
 	}
 }
 
+// HasPermission answers what RequirePermission asks, without writing a
+// response: superusers and staff pass, as does anyone carrying the permission,
+// and a caller with no permission list passes unless strict RBAC is on.
+func HasPermission(c *gin.Context, code string) bool {
+	claims, ok := PlatformClaims(c)
+	if !ok {
+		return !isStrictRBAC(c)
+	}
+	if claims.IsSuperuser || claims.IsStaff || claims.HasPermission(code) {
+		return true
+	}
+	perms, _ := c.Get(ctxkeys.Permissions)
+	list, _ := perms.([]string)
+	return len(list) == 0 && !isStrictRBAC(c)
+}
+
 func RequireAnyPermission(codes ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		claims, ok := PlatformClaims(c)

@@ -20,6 +20,13 @@ type Config struct {
 	DatabaseURL string
 	AutoMigrate bool
 
+	// ApprovalChainsFromDB moves the work-order approval and the supervisor's
+	// check onto platform-go's chainstore: stored, versioned chains an admin can
+	// edit, with a walk pinned to the version it started on. Off by default, and
+	// then nothing changes. Migration 022 must be applied first.
+	// APPROVAL_CHAINS_FROM_DB.
+	ApprovalChainsFromDB bool
+
 	AuthMode            string
 	JWTIssuer           string
 	JWKSURL             string
@@ -80,6 +87,7 @@ func Load() (*Config, error) {
 		Port:                  getenv("PORT", "4003"),
 		LogLevel:              getenv("LOG_LEVEL", "info"),
 		DatabaseURL:           strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		ApprovalChainsFromDB:  strings.EqualFold(os.Getenv("APPROVAL_CHAINS_FROM_DB"), "true"),
 		AutoMigrate:           getenv("AUTO_MIGRATE", "true") != "false",
 		AuthMode:              authMode,
 		JWTIssuer:             getenv("JWT_ISSUER", "http://localhost:3001"),

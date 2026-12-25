@@ -28,6 +28,15 @@ var hiddenSettings = []string{
 // (GET /api/v1/admin/settings).
 func SettingsRegistry(c *config.Config) *settings.Registry {
 	return settings.New("iag-mes",
+		// Approvals
+		settings.Setting{
+			Key: "APPROVAL_CHAINS_FROM_DB", Group: "Approvals", Kind: settings.Bool, Default: "false",
+			Label:       "Use the approval chains set in IAG Admin",
+			Description: "Approvals follow the chains admins edit in IAG Admin (who approves, in what order, above which amounts), each record keeping the chain version it started on. Off: the built-in rules apply. Turn on one service at a time after a rehearsal.",
+			Critical:    true,
+			Current:     func() any { return c.ApprovalChainsFromDB },
+		},
+
 		// Preventive maintenance
 		settings.Setting{
 			Key: "MES_PM_SYNC_INTERVAL", Group: "Preventive maintenance", Kind: settings.Duration, Default: "1h",
