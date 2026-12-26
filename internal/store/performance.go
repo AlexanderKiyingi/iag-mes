@@ -170,6 +170,11 @@ func (s *Store) CreateAlert(ctx context.Context, a Alert) (*Alert, error) {
 	if a.Attrs != nil {
 		attrs, _ = json.Marshal(a.Attrs)
 	}
+	// Callers that do not say when it happened mean now. The zero time is not
+	// NULL, so COALESCE stored it and the alert was dated 0001-01-01.
+	if a.OccurredAt.IsZero() {
+		a.OccurredAt = time.Now().UTC()
+	}
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO mes_alerts (rule_id, severity, source, message, status, occurred_at, attrs)
 		VALUES ($1,$2,$3,$4,COALESCE(NULLIF($5,''),'new'),COALESCE($6,NOW()),COALESCE($7::jsonb,'{}'))
