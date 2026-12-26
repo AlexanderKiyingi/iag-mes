@@ -100,6 +100,12 @@ func writeStoreError(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": msg})
 		return
 	}
+	// A value that must be one of a kind is taken. As a 500 it was retried and
+	// shown as a fault, with the database's own words in the log.
+	if msg, ok := store.DuplicateKey(err); ok {
+		c.JSON(http.StatusConflict, gin.H{"error": msg})
+		return
+	}
 	// A CHECK constraint refused a value. That is the caller's request being
 	// wrong, not this service failing. Handlers validate the sets they know
 	// about; this catches the rest, and keeps a client that retries 5xx from

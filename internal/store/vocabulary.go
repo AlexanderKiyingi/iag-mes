@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -93,6 +94,25 @@ func IsCheckViolation(err error) (string, bool) {
 		return pgErr.ConstraintName, true
 	}
 	return "", false
+}
+
+// DuplicateKey says, in plain words, which value a UNIQUE constraint refused
+// because it is taken: `code "PM-1" is already used`. A clash on a number this
+// service gives out itself is not the caller's to fix, so it is not reported.
+func DuplicateKey(err error) (string, bool) {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		return "", false
+	}
+	column, rest, ok := strings.Cut(strings.TrimPrefix(pgErr.Detail, "Key ("), ")=(")
+	if !ok || strings.ContainsAny(column, ",(") {
+		return "this is already recorded", true
+	}
+	if column == "num" || column == "id" {
+		return "", false
+	}
+	value := strings.TrimSuffix(rest, ") already exists.")
+	return fmt.Sprintf("%s %q is already used", strings.ReplaceAll(column, "_", " "), value), true
 }
 
 // IsUniqueViolation reports a row a UNIQUE constraint refused (SQLSTATE 23505).

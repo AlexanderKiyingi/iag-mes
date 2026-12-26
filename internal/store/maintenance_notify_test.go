@@ -168,8 +168,16 @@ func TestPurchaseRequestsGoToProcurement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
-	if ref != sku+"-20261013" && ref != "SP-"+sku+"-20261013" {
+	if !strings.HasPrefix(ref, "SP-"+sku+"-20261013-") {
 		t.Fatalf("ref %q", ref)
+	}
+	// Asking again the same day is a new request; the caller's own ref is kept.
+	again, err := st.RequestPurchase(ctx, PurchaseRequestInput{SKU: sku, Qty: 1, Department: "Maintenance"}, "Planner D", now)
+	if err != nil || again == ref {
+		t.Fatalf("second request: ref %q, %v; want its own", again, err)
+	}
+	if own, err := st.RequestPurchase(ctx, PurchaseRequestInput{SKU: sku, Qty: 1, Department: "Maintenance", Ref: "mine-" + sku}, "Planner D", now); err != nil || own != "mine-"+sku {
+		t.Fatalf("own ref: %q, %v", own, err)
 	}
 	got := outboxed(t, st, ctx, events.TypeProcurementRequested, ref)
 	if len(got) != 1 {
