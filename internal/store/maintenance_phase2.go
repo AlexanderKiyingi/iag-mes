@@ -882,7 +882,8 @@ func (s *Store) latestMeter(ctx context.Context, tag string, at *time.Time) (*Te
 		q += ` AND recorded_at <= $3`
 		args = append(args, *at)
 	}
-	q += ` ORDER BY recorded_at DESC LIMIT 1`
+	// Readings entered by date alone share one time; the one entered last wins.
+	q += ` ORDER BY recorded_at DESC, id DESC LIMIT 1`
 	err := s.pool.QueryRow(ctx, q, args...).Scan(&p.AssetTag, &p.Metric, &p.Value, &p.Unit, &p.RecordedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -975,7 +976,7 @@ func (s *Store) MeterStatusFor(ctx context.Context, sch PMSchedule, tpl PMTempla
 		err := s.pool.QueryRow(ctx, `
 			SELECT asset_tag, metric, COALESCE(value_normalised, value), unit, recorded_at FROM mes_telemetry_timeseries
 			WHERE asset_tag = $1 AND metric = $2 AND ($3::timestamptz IS NULL OR recorded_at >= $3)
-			ORDER BY recorded_at ASC LIMIT 1`, sch.AssetTag, MeterMetric, sch.LastDoneAt).Scan(
+			ORDER BY recorded_at ASC, id ASC LIMIT 1`, sch.AssetTag, MeterMetric, sch.LastDoneAt).Scan(
 			&p.AssetTag, &p.Metric, &p.Value, &p.Unit, &p.RecordedAt)
 		if err == nil {
 			base = &p

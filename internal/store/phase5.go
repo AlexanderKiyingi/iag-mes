@@ -51,7 +51,7 @@ func (s *Store) ListTelemetryHistory(ctx context.Context, assetTag, metric strin
 		args = append(args, metric)
 		n++
 	}
-	q += ` ORDER BY recorded_at DESC LIMIT ` + strconv.Itoa(limit)
+	q += ` ORDER BY recorded_at DESC, id DESC LIMIT ` + strconv.Itoa(limit)
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
