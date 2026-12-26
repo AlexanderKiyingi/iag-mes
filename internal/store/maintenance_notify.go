@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"iag-mes/backend/internal/events"
+
+	"github.com/google/uuid"
 )
 
 // Audiences maintenance notices are addressed to.
@@ -231,8 +233,9 @@ type PurchaseRequestInput struct {
 	Department string `json:"department"`
 	Reason     string `json:"reason"`
 	Urgent     bool   `json:"urgent"`
-	// Ref makes the request idempotent in procurement (origin_ref). Defaults
-	// to one request per part per day.
+	// Ref makes the request idempotent in procurement (origin_ref): send the
+	// same one to repeat a request safely. Without one, every call is a new
+	// request.
 	Ref string `json:"ref"`
 }
 
@@ -258,7 +261,9 @@ func (s *Store) RequestPurchase(ctx context.Context, in PurchaseRequestInput, ac
 	}
 	ref := strings.TrimSpace(in.Ref)
 	if ref == "" {
-		ref = fmt.Sprintf("SP-%s-%s", sku, now.UTC().Format("20060102"))
+		// Part and day alone made a second request that day look like a
+		// repeat, and procurement dropped it, even when the first was rejected.
+		ref = fmt.Sprintf("SP-%s-%s-%s", sku, now.UTC().Format("20060102"), strings.ToUpper(uuid.NewString()[:8]))
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
