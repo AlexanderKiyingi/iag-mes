@@ -50,6 +50,11 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.GET("/platform/status", appmw.RequireStaff(), api.PlatformStatus)
 		v1.GET("/bootstrap", appmw.RequirePermission("mes.view_overview"), api.Bootstrap)
 
+		// The Maintenance app's activity log (024). Any signed-in person writes
+		// their own rows and reads them; mes.admin.read sees everyone's.
+		v1.GET("/activity", api.ListAppActivity)
+		v1.POST("/activity", api.RecordAppActivity)
+
 		// Service callers (iag-production plant validation / drift) use
 		// RequireServiceOrPermission — S2S tokens do not carry mes.view_plant.
 		v1.GET("/plants", appmw.RequireServiceOrPermission("mes.view_plant"), api.ListPlants)
