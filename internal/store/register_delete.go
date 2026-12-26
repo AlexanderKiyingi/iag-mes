@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"iag-mes/backend/internal/events"
 )
 
 type tableRef struct{ table, column, label string }
@@ -255,8 +258,63 @@ func (s *Store) DeleteWorkOrder(ctx context.Context, num string) error {
 
 // DeleteDowntimeEvent removes a downtime event. Nothing references one, so the
 // only question is whether it exists.
+//
+// An open stop took the machine down and told production so. Deleting only the
+// row left both saying "down" with nothing left to end, so the machine is freed
+// here and production is told the stop is over. The end carries the stop's own
+// start time: it never happened, so it must not count as downtime.
+//
+// Another open stop on the same machine keeps it down.
 func (s *Store) DeleteDowntimeEvent(ctx context.Context, id string) error {
-	return s.deleteByID(ctx, "mes_downtime_events", id)
+	parsed, err := uuid.Parse(strings.TrimSpace(id))
+	if err != nil {
+		return ErrBadInput
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var (
+		tag, state string
+		startedAt  time.Time
+		endedAt    *time.Time
+	)
+	err = tx.QueryRow(ctx, `
+		DELETE FROM mes_downtime_events WHERE id = $1
+		RETURNING asset_tag, state, started_at, ended_at`, parsed).Scan(&tag, &state, &startedAt, &endedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if state == "open" && endedAt == nil {
+		var stillDown bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM mes_downtime_events
+			                WHERE asset_tag = $1 AND state = 'open' AND ended_at IS NULL)`, tag).Scan(&stillDown); err != nil {
+			return err
+		}
+		if !stillDown {
+			// A machine somebody retired or restarted meanwhile keeps its status.
+			if _, err := tx.Exec(ctx,
+				`UPDATE mes_assets SET status='idle', updated_at=NOW() WHERE tag=$1 AND status='down'`, tag); err != nil {
+				return err
+			}
+			if s.bus != nil {
+				if err := s.bus.PublishTx(ctx, tx, events.TypeDowntimeEnded, map[string]any{
+					"asset_tag": tag,
+					"timestamp": startedAt.UTC().Format(time.RFC3339),
+					"deleted":   true,
+				}, tag); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 // DeletePMSchedule removes a preventive-maintenance schedule.
