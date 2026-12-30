@@ -30,6 +30,9 @@ const (
 	// updated were announced, deletion was not, so a tag deleted here stayed
 	// listed in iag-production and stayed eligible for its KPI rollups.
 	TypeAssetDeleted = "mes.asset.deleted"
+	// A machine from Finance's list accepted into use. Finance puts the asset
+	// in service from it.
+	TypeAssetCommissioned = "mes.asset.commissioned"
 
 	TypeAlertRaised = "mes.alert.raised"
 
@@ -41,7 +44,7 @@ const (
 func TopicForEvent(eventType string) string {
 	switch eventType {
 	case TypeDowntimeStarted, TypeDowntimeEnded, TypeWorkOrderDone, TypeAlertRaised,
-		TypeAssetCreated, TypeAssetUpdated, TypeAssetDeleted,
+		TypeAssetCreated, TypeAssetUpdated, TypeAssetDeleted, TypeAssetCommissioned,
 		TypeProcurementRequested:
 		return TopicOperations
 	default:
