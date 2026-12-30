@@ -118,6 +118,12 @@ func main() {
 		log.Printf("mes: UPSTREAM_ERP unset — technicians follow HR events only, no roster catch-up")
 	}
 
+	// Machines are registered from Finance's fixed assets.
+	var financeAssets handlers.FinanceAssets
+	if fin := clients.NewFinance(cfg.UpstreamFinance, cfg.AuthTokenURL, cfg.ServiceClientID, cfg.ServiceClientSecret); fin.Enabled() {
+		financeAssets = fin
+	}
+
 	// Units come from Finance's catalogue when UPSTREAM_FINANCE is set.
 	go clients.StartUnitRefresh(ctx, cfg.UpstreamFinance, cfg.AuthTokenURL, cfg.ServiceClientID, cfg.ServiceClientSecret, cfg.UnitsRefreshInterval, slog.Default())
 
@@ -218,7 +224,7 @@ func main() {
 		slog.Info("approval chains: stored chains on (APPROVAL_CHAINS_FROM_DB)")
 	}
 
-	api := &handlers.API{Chains: approvalGates, Cfg: cfg, Store: st, Audit: auditStore, Bus: bus, Pool: pool, Bridge: bridge, HR: hrDirectory}
+	api := &handlers.API{Chains: approvalGates, Cfg: cfg, Store: st, Audit: auditStore, Bus: bus, Pool: pool, Bridge: bridge, HR: hrDirectory, Finance: financeAssets}
 	router := handlers.NewRouter(handlers.RouterDeps{
 		API:          api,
 		Audit:        auditStore,
