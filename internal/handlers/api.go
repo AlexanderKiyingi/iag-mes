@@ -36,6 +36,9 @@ type API struct {
 	// Finance is Finance's asset list, which machines are registered from. Nil
 	// when UPSTREAM_FINANCE is unset.
 	Finance FinanceAssets
+	// StoresDepartments is Stores' list of departments. Nil when
+	// UPSTREAM_WAREHOUSE is unset.
+	StoresDepartments StoresDepartments
 }
 
 // HRDirectory is the part of the HR client the technician claim routes use.

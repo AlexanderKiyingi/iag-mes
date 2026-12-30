@@ -38,8 +38,7 @@ func TestAMachineFromStoresIsInstalledAndCommissioned(t *testing.T) {
 	bus := events.New(events.Config{Enabled: true, Brokers: []string{"127.0.0.1:1"}})
 	bus.SetOutbox(outbox.NewStore(pool))
 	st.SetEventBus(bus)
-	c := New(Config{MachineDepartments: []string{"MAINTENANCE"}}, st)
-	off := New(Config{}, st)
+	c := New(Config{}, st)
 
 	sfx := uuid.NewString()[:6]
 	start := time.Now().UTC()
@@ -65,7 +64,32 @@ func TestAMachineFromStoresIsInstalledAndCommissioned(t *testing.T) {
 
 	// Not in use, not a fixed asset, or another department: nothing to install.
 	tag := "SM1-" + sfx
-	send(off, "checked_out", tag, 0, nil)
+	set := func(d ...store.Department) {
+		t.Helper()
+		if err := st.SetInstallDepartments(ctx, d, "Achan"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The deployment's list applies until Settings has one; an empty saved
+	// list turns the step off even so.
+	clear := func() { _, _ = pool.Exec(context.Background(), `DELETE FROM mes_install_departments`) }
+	clear()
+	t.Cleanup(func() { clear() })
+	st.SetDefaultInstallDepartments([]string{"MAINTENANCE"})
+	byDefault := "SM0-" + sfx
+	send(c, "checked_out", byDefault, 0, nil)
+	if !waiting(byDefault) {
+		t.Fatal("the deployment's list was not used")
+	}
+	set()
+	send(c, "checked_out", tag, 0, nil)
+	// Saved from Stores' list; a hand-over may carry the code or the name.
+	set(store.Department{Code: "MAINT", Name: "Maintenance"})
+	byCode := "SM4-" + sfx
+	send(c, "checked_out", byCode, 0, map[string]any{"to_department": "maint"})
+	if !waiting(byCode) {
+		t.Fatal("a hand-over to the department's code was missed")
+	}
 	send(c, "checked_out", tag, 0, map[string]any{"fixed_asset": false})
 	send(c, "checked_out", tag, 0, map[string]any{"to_department": "Finance"})
 	if waiting(tag) {

@@ -20,9 +20,6 @@ type Config struct {
 	OperationsTopic  string
 	// TechnicianDepartments: HR department codes whose people are technicians.
 	TechnicianDepartments []string
-	// MachineDepartments: departments that install the machines Stores hands
-	// them. Empty means those events are ignored.
-	MachineDepartments []string
 }
 
 type Consumer struct {
@@ -129,9 +126,9 @@ func (c *Consumer) handleMessage(ctx context.Context, topic string, raw []byte) 
 				return nil
 			}
 			if t == "warehouse.asset.checked_out" {
-				return c.store.StoreMachineOut(ctx, env.Data, at, c.cfg.MachineDepartments)
+				return c.store.StoreMachineOut(ctx, env.Data, at)
 			}
-			return c.store.StoreMachineBack(ctx, env.Data, at, c.cfg.MachineDepartments)
+			return c.store.StoreMachineBack(ctx, env.Data, at)
 		// Production's shop-floor KPIs (010): projected into
 		// mes_kpi_snapshots, and a crit breach becomes an MES alert.
 		case "production.measures.rolled_up":
