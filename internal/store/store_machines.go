@@ -33,13 +33,20 @@ func dataText(data map[string]any, key string) string {
 }
 
 // StoreMachineOut takes warehouse.asset.checked_out. Only assets received as
-// fixed assets, handed to one of departments, are machines to install: a
+// fixed assets, handed to an installing department, are machines to install: a
 // department is also lent drills and laptops. No departments means the step is
 // not in use.
-func (s *Store) StoreMachineOut(ctx context.Context, data map[string]any, at time.Time, departments []string) error {
+func (s *Store) StoreMachineOut(ctx context.Context, data map[string]any, at time.Time) error {
 	tag, dept := dataText(data, "asset_tag"), dataText(data, "to_department")
 	fixed, _ := data["fixed_asset"].(bool)
-	if tag == "" || !fixed || !slices.ContainsFunc(departments, func(d string) bool { return strings.EqualFold(strings.TrimSpace(d), dept) }) {
+	if tag == "" || !fixed {
+		return nil
+	}
+	install, err := s.GetInstallDepartments(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(install.Departments, func(d Department) bool { return d.Is(dept) }) {
 		return nil
 	}
 	name := dataText(data, "item_name")
@@ -71,10 +78,13 @@ func (s *Store) StoreMachineOut(ctx context.Context, data map[string]any, at tim
 // StoreMachineBack takes warehouse.asset.checked_in and warehouse.asset.disposed:
 // the machine is not waiting here any more. A tag not seen yet is kept too, so
 // that an older hand-over arriving late does not bring it back.
-func (s *Store) StoreMachineBack(ctx context.Context, data map[string]any, at time.Time, departments []string) error {
+func (s *Store) StoreMachineBack(ctx context.Context, data map[string]any, at time.Time) error {
 	tag := dataText(data, "asset_tag")
-	if tag == "" || len(departments) == 0 {
+	if tag == "" {
 		return nil
+	}
+	if install, err := s.GetInstallDepartments(ctx); err != nil || len(install.Departments) == 0 {
+		return err
 	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO mes_store_machines (tag, event_at, returned_at) VALUES ($1, $2, $2)

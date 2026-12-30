@@ -74,6 +74,8 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		// Machines Stores has handed over, waiting for a shop floor.
 		v1.GET("/assets/from-stores", appmw.RequirePermission("mes.view_asset"), api.StoreMachines)
 		v1.POST("/assets/from-stores/:tag/dismiss", appmw.RequirePermission("mes.change_asset"), api.DismissStoreMachine)
+		v1.GET("/settings/install-departments", appmw.RequirePermission("mes.view_asset"), api.GetInstallDepartments)
+		v1.PUT("/settings/install-departments", appmw.RequirePermission("mes.change_asset"), api.SetInstallDepartments)
 		v1.GET("/assets/:tag", appmw.RequirePermission("mes.view_asset"), api.GetAsset)
 		v1.PATCH("/assets/:tag", appmw.RequirePermission("mes.change_asset"), api.PatchAsset)
 		// Same permission as the patch: deleting a machine with no history is a

@@ -102,6 +102,7 @@ func main() {
 	})
 	bus.SetOutbox(outboxStore)
 	st.SetEventBus(bus)
+	st.SetDefaultInstallDepartments(cfg.MachinesFromStoresDepartments)
 
 	// The consumer existed but was never started: nothing built it here, so
 	// MES has never consumed a Kafka event — not the batch registrations it
@@ -136,7 +137,6 @@ func main() {
 			OperationsTopic:  cfg.KafkaOperationsTopic,
 
 			TechnicianDepartments: cfg.TechnicianDepartments,
-			MachineDepartments:    cfg.MachinesFromStoresDepartments,
 		}, st)
 		go func() {
 			for {
@@ -226,6 +226,9 @@ func main() {
 	}
 
 	api := &handlers.API{Chains: approvalGates, Cfg: cfg, Store: st, Audit: auditStore, Bus: bus, Pool: pool, Bridge: bridge, HR: hrDirectory, Finance: financeAssets}
+	if wh := clients.NewWarehouse(cfg.UpstreamWarehouse, cfg.AuthTokenURL, cfg.ServiceClientID, cfg.ServiceClientSecret); wh.Enabled() {
+		api.StoresDepartments = wh
+	}
 	router := handlers.NewRouter(handlers.RouterDeps{
 		API:          api,
 		Audit:        auditStore,

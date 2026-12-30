@@ -17,6 +17,8 @@ var (
 type Store struct {
 	pool *pgxpool.Pool
 	bus  *events.Bus
+	// installDepartments apply until Settings saves its own (027).
+	installDepartments []string
 }
 
 func New(pool *pgxpool.Pool) *Store {

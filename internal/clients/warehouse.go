@@ -1,6 +1,11 @@
 package clients
 
-import "context"
+import (
+	"context"
+	"fmt"
+
+	"iag-mes/backend/internal/store"
+)
 
 type Warehouse struct {
 	baseClient
@@ -52,4 +57,19 @@ func (c *Warehouse) LowStockByAsset(ctx context.Context, assetTag string) ([]map
 	path := "/api/v1/spare-parts/by-asset/" + assetTag
 	_, _, err := c.doJSON(ctx, "GET", path, nil, &out)
 	return out.Items, err
+}
+
+// Departments lists the departments Stores can hand something to.
+func (c *Warehouse) Departments(ctx context.Context) ([]store.Department, error) {
+	var out struct {
+		Items *[]store.Department `json:"items"`
+	}
+	status, _, err := c.doJSON(ctx, "GET", "/api/v1/departments", nil, &out)
+	if err != nil {
+		return nil, err
+	}
+	if status != 200 || out.Items == nil {
+		return nil, fmt.Errorf("warehouse answered %d without a list of departments", status)
+	}
+	return *out.Items, nil
 }
