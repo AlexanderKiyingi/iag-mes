@@ -70,6 +70,7 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 
 		v1.GET("/assets", appmw.RequirePermission("mes.view_asset"), api.ListAssets)
 		v1.POST("/assets", appmw.RequirePermission("mes.change_asset"), api.CreateAsset)
+		v1.GET("/assets/finance-options", appmw.RequirePermission("mes.change_asset"), api.FinanceAssetOptions)
 		v1.GET("/assets/:tag", appmw.RequirePermission("mes.view_asset"), api.GetAsset)
 		v1.PATCH("/assets/:tag", appmw.RequirePermission("mes.change_asset"), api.PatchAsset)
 		// Same permission as the patch: deleting a machine with no history is a

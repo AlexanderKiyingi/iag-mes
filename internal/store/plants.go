@@ -52,28 +52,30 @@ type Section struct {
 }
 
 type Asset struct {
-	ID                uuid.UUID      `json:"id"`
-	SectionID         uuid.UUID      `json:"section_id"`
-	PlantCode         string         `json:"plant_code,omitempty"`
-	SectionCode       string         `json:"section_code,omitempty"`
-	Tag               string         `json:"tag"`
-	Name              string         `json:"name"`
-	Category          string         `json:"category"`
-	Criticality       string         `json:"criticality"`
-	Status            string         `json:"status"`
-	VendorPartyID     *string        `json:"vendor_party_id,omitempty"`
-	WarehouseAssetTag *string        `json:"warehouse_asset_tag,omitempty"`
-	OEEPct            *float64       `json:"oee_pct,omitempty"`
-	MTBFHours         *float64       `json:"mtbf_hours,omitempty"`
-	SensorCount       int            `json:"sensor_count"`
-	PurchasedOn       *time.Time     `json:"purchased_on,omitempty"`
-	Location          string         `json:"location"`
-	Capacity          *float64       `json:"capacity,omitempty"`
-	CapacityUnit      string         `json:"capacity_unit"`
-	PlantID           *uuid.UUID     `json:"plant_id,omitempty"`
-	Attrs             map[string]any `json:"attrs"`
-	CreatedAt         time.Time      `json:"created_at"`
-	UpdatedAt         time.Time      `json:"updated_at"`
+	ID                uuid.UUID `json:"id"`
+	SectionID         uuid.UUID `json:"section_id"`
+	PlantCode         string    `json:"plant_code,omitempty"`
+	SectionCode       string    `json:"section_code,omitempty"`
+	Tag               string    `json:"tag"`
+	Name              string    `json:"name"`
+	Category          string    `json:"category"`
+	Criticality       string    `json:"criticality"`
+	Status            string    `json:"status"`
+	VendorPartyID     *string   `json:"vendor_party_id,omitempty"`
+	WarehouseAssetTag *string   `json:"warehouse_asset_tag,omitempty"`
+	// FinanceAssetRef is the fixed asset this machine is, by Finance's tag.
+	FinanceAssetRef *string        `json:"finance_asset_ref,omitempty"`
+	OEEPct          *float64       `json:"oee_pct,omitempty"`
+	MTBFHours       *float64       `json:"mtbf_hours,omitempty"`
+	SensorCount     int            `json:"sensor_count"`
+	PurchasedOn     *time.Time     `json:"purchased_on,omitempty"`
+	Location        string         `json:"location"`
+	Capacity        *float64       `json:"capacity,omitempty"`
+	CapacityUnit    string         `json:"capacity_unit"`
+	PlantID         *uuid.UUID     `json:"plant_id,omitempty"`
+	Attrs           map[string]any `json:"attrs"`
+	CreatedAt       time.Time      `json:"created_at"`
+	UpdatedAt       time.Time      `json:"updated_at"`
 }
 
 func scanAttrs(raw []byte) map[string]any {
@@ -386,7 +388,7 @@ func (s *Store) UpdateSection(ctx context.Context, plantCode, sectionCode string
 func (s *Store) ListAssets(ctx context.Context, filter AssetFilter) ([]Asset, error) {
 	q := `
 		SELECT a.id, a.section_id, p.code, sec.code, a.tag, a.name, a.category, a.criticality, a.status,
-		       a.vendor_party_id, a.warehouse_asset_tag, a.oee_pct, a.mtbf_hours, a.sensor_count,
+		       a.vendor_party_id, a.warehouse_asset_tag, a.finance_asset_ref, a.oee_pct, a.mtbf_hours, a.sensor_count,
 		       a.purchased_on, a.location, a.capacity, a.capacity_unit, a.plant_id, a.attrs,
 		       a.created_at, a.updated_at
 		FROM mes_assets a
@@ -428,7 +430,7 @@ type AssetFilter struct {
 func (s *Store) GetAssetByTag(ctx context.Context, tag string) (*Asset, error) {
 	row := s.pool.QueryRow(ctx, `
 		SELECT a.id, a.section_id, p.code, sec.code, a.tag, a.name, a.category, a.criticality, a.status,
-		       a.vendor_party_id, a.warehouse_asset_tag, a.oee_pct, a.mtbf_hours, a.sensor_count,
+		       a.vendor_party_id, a.warehouse_asset_tag, a.finance_asset_ref, a.oee_pct, a.mtbf_hours, a.sensor_count,
 		       a.purchased_on, a.location, a.capacity, a.capacity_unit, a.plant_id, a.attrs,
 		       a.created_at, a.updated_at
 		FROM mes_assets a
@@ -446,14 +448,14 @@ func (s *Store) CreateAsset(ctx context.Context, sectionID uuid.UUID, a Asset) (
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO mes_assets (section_id, tag, name, category, criticality, status, vendor_party_id,
 		                        warehouse_asset_tag, oee_pct, mtbf_hours, sensor_count, attrs,
-		                        purchased_on, location, capacity, capacity_unit, plant_id)
+		                        purchased_on, location, capacity, capacity_unit, plant_id, finance_asset_ref)
 		VALUES ($1, $2, $3, $4, COALESCE(NULLIF($5,''), 'C'), COALESCE(NULLIF($6,''), 'idle'),
 		        $7, $8, $9, $10, COALESCE($11, 0), COALESCE($12::jsonb, '{}'),
 		        $13, COALESCE($14, ''), $15, COALESCE($16, ''),
-		        COALESCE($17, (SELECT plant_id FROM mes_sections WHERE id = $1)))
+		        COALESCE($17, (SELECT plant_id FROM mes_sections WHERE id = $1)), $18)
 		RETURNING id`, sectionID, a.Tag, a.Name, a.Category, a.Criticality, a.Status,
 		a.VendorPartyID, a.WarehouseAssetTag, a.OEEPct, a.MTBFHours, a.SensorCount, attrs,
-		a.PurchasedOn, a.Location, a.Capacity, a.CapacityUnit, a.PlantID).Scan(&a.ID)
+		a.PurchasedOn, a.Location, a.Capacity, a.CapacityUnit, a.PlantID, a.FinanceAssetRef).Scan(&a.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -463,6 +465,27 @@ func (s *Store) CreateAsset(ctx context.Context, sectionID uuid.UUID, a Asset) (
 	}
 	s.publishAsset(ctx, events.TypeAssetCreated, created)
 	return created, nil
+}
+
+// RegisteredAssetRefs are the Finance tags already in use here: the assets
+// linked to a machine, and any machine whose own tag is the same.
+func (s *Store) RegisteredAssetRefs(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT tag FROM mes_assets
+		UNION SELECT finance_asset_ref FROM mes_assets WHERE finance_asset_ref IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		out[ref] = true
+	}
+	return out, rows.Err()
 }
 
 // publishAsset tells production about a registry change. The payload is
@@ -492,6 +515,15 @@ func (s *Store) PatchAsset(ctx context.Context, tag string, patch AssetPatch) (*
 	cur, err := s.GetAssetByTag(ctx, tag)
 	if err != nil {
 		return nil, err
+	}
+	if patch.FinanceAssetRef != nil {
+		have := ""
+		if cur.FinanceAssetRef != nil {
+			have = *cur.FinanceAssetRef
+		}
+		if strings.TrimSpace(*patch.FinanceAssetRef) != have {
+			return nil, fmt.Errorf("%w: a machine's Finance asset is set when it is registered and cannot be changed", ErrBadInput)
+		}
 	}
 	if patch.Name != nil {
 		cur.Name = *patch.Name
@@ -570,6 +602,8 @@ type AssetPatch struct {
 	// reads derive plant_code through the section, and plant_id is the
 	// denormalised copy, so the two are written together here.
 	SectionID *uuid.UUID `json:"section_id"`
+	// FinanceAssetRef cannot change; read so a different one is refused.
+	FinanceAssetRef *string `json:"finance_asset_ref"`
 }
 
 type assetScanner interface {
@@ -580,7 +614,7 @@ func scanAssetRow(row assetScanner) (*Asset, error) {
 	var a Asset
 	var attrs []byte
 	err := row.Scan(&a.ID, &a.SectionID, &a.PlantCode, &a.SectionCode, &a.Tag, &a.Name, &a.Category,
-		&a.Criticality, &a.Status, &a.VendorPartyID, &a.WarehouseAssetTag, &a.OEEPct, &a.MTBFHours,
+		&a.Criticality, &a.Status, &a.VendorPartyID, &a.WarehouseAssetTag, &a.FinanceAssetRef, &a.OEEPct, &a.MTBFHours,
 		&a.SensorCount, &a.PurchasedOn, &a.Location, &a.Capacity, &a.CapacityUnit, &a.PlantID, &attrs, &a.CreatedAt, &a.UpdatedAt)
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -599,7 +633,7 @@ func scanAssets(rows pgx.Rows) ([]Asset, error) {
 		var a Asset
 		var attrs []byte
 		if err := rows.Scan(&a.ID, &a.SectionID, &a.PlantCode, &a.SectionCode, &a.Tag, &a.Name, &a.Category,
-			&a.Criticality, &a.Status, &a.VendorPartyID, &a.WarehouseAssetTag, &a.OEEPct, &a.MTBFHours,
+			&a.Criticality, &a.Status, &a.VendorPartyID, &a.WarehouseAssetTag, &a.FinanceAssetRef, &a.OEEPct, &a.MTBFHours,
 			&a.SensorCount, &a.PurchasedOn, &a.Location, &a.Capacity, &a.CapacityUnit, &a.PlantID, &attrs, &a.CreatedAt, &a.UpdatedAt); err != nil {
 			return nil, err
 		}

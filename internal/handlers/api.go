@@ -33,6 +33,9 @@ type API struct {
 	// HR is HR's people directory, for claiming technicians. Nil when
 	// UPSTREAM_ERP is unset: the claim routes then answer 503.
 	HR HRDirectory
+	// Finance is Finance's asset list, which machines are registered from. Nil
+	// when UPSTREAM_FINANCE is unset.
+	Finance FinanceAssets
 }
 
 // HRDirectory is the part of the HR client the technician claim routes use.

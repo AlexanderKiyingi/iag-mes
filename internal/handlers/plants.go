@@ -146,6 +146,9 @@ func (a *API) CreateAsset(c *gin.Context) {
 		return
 	}
 	body.Criticality = criticality
+	if !a.fromFinanceAsset(c, &body.Asset) {
+		return
+	}
 	item, err := a.Store.CreateAsset(c.Request.Context(), body.SectionID, body.Asset)
 	if err != nil {
 		writeStoreError(c, err)

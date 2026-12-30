@@ -52,6 +52,15 @@ func SettingsRegistry(c *config.Config) *settings.Registry {
 			Current:     func() any { return c.TechnicianDepartments },
 		},
 
+		// Machines
+		settings.Setting{
+			Key: "MACHINES_REQUIRE_FINANCE_ASSET", Group: "Machines", Kind: settings.Bool, Default: "false",
+			Label:       "New machines must come from Finance's asset list",
+			Description: "On: a machine is registered only by picking its fixed asset, one asset per machine. Off: a machine can still be typed in. Existing machines are not affected.",
+			ConnectsTo:  "finance",
+			Current:     func() any { return c.MachinesRequireFinanceAsset },
+		},
+
 		// Units of measure
 		settings.Setting{
 			Key: "UNITS_REFRESH_INTERVAL", Group: "Units of measure", Kind: settings.Duration, Default: "15m",
@@ -135,7 +144,7 @@ func SettingsRegistry(c *config.Config) *settings.Registry {
 			Label: "HR address", Description: "Technicians are read from HR's department roster. Unset: no roster pull.",
 			Current: func() any { return c.UpstreamERP }},
 		settings.Setting{Key: "UPSTREAM_FINANCE", Group: "Connections", Kind: settings.Address, ConnectsTo: "finance",
-			Label: "Finance address", Description: "Unset: the built-in list of units is used.",
+			Label: "Finance address", Description: "Units and the asset list machines are picked from. Unset: the built-in units are used and no asset can be picked.",
 			Current: func() any { return c.UpstreamFinance }},
 		settings.Setting{Key: "MACHINE_TELEMETRY_INGEST_URL", Group: "Connections", Kind: settings.Address,
 			Label: "Machine data ingest address", Description: "Where machine relays are told to send readings. Unset: no address is given out.",
