@@ -60,6 +60,13 @@ func SettingsRegistry(c *config.Config) *settings.Registry {
 			ConnectsTo:  "finance",
 			Current:     func() any { return c.MachinesRequireFinanceAsset },
 		},
+		settings.Setting{
+			Key: "MACHINES_FROM_STORES_DEPARTMENTS", Group: "Machines", Kind: settings.List, Default: "",
+			Label:       "Departments that install machines",
+			Description: "Department names as Stores writes them. A machine Stores hands to one of these is listed as a machine to install. Empty: the list is not used.",
+			ConnectsTo:  "warehouse",
+			Current:     func() any { return c.MachinesFromStoresDepartments },
+		},
 
 		// Units of measure
 		settings.Setting{

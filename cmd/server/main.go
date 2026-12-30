@@ -136,6 +136,7 @@ func main() {
 			OperationsTopic:  cfg.KafkaOperationsTopic,
 
 			TechnicianDepartments: cfg.TechnicianDepartments,
+			MachineDepartments:    cfg.MachinesFromStoresDepartments,
 		}, st)
 		go func() {
 			for {

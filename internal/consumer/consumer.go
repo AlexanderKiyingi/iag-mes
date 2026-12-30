@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/segmentio/kafka-go"
 
@@ -19,6 +20,9 @@ type Config struct {
 	OperationsTopic  string
 	// TechnicianDepartments: HR department codes whose people are technicians.
 	TechnicianDepartments []string
+	// MachineDepartments: departments that install the machines Stores hands
+	// them. Empty means those events are ignored.
+	MachineDepartments []string
 }
 
 type Consumer struct {
@@ -83,6 +87,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 func (c *Consumer) handleMessage(ctx context.Context, topic string, raw []byte) error {
 	var env struct {
 		Type string         `json:"type"`
+		Time string         `json:"time"`
 		Data map[string]any `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &env); err != nil {
@@ -116,6 +121,17 @@ func (c *Consumer) handleMessage(ctx context.Context, topic string, raw []byte) 
 			if batchID != "" {
 				return c.store.UpsertBatchRef(ctx, batchID, "kafka:warehouse.output")
 			}
+		// A machine leaving the store, or going back to it (026).
+		case "warehouse.asset.checked_out", "warehouse.asset.checked_in", "warehouse.asset.disposed":
+			at, err := time.Parse(time.RFC3339, env.Time)
+			if err != nil {
+				log.Printf("mes consumer: %s with no usable time: %q", t, env.Time)
+				return nil
+			}
+			if t == "warehouse.asset.checked_out" {
+				return c.store.StoreMachineOut(ctx, env.Data, at, c.cfg.MachineDepartments)
+			}
+			return c.store.StoreMachineBack(ctx, env.Data, at, c.cfg.MachineDepartments)
 		// Production's shop-floor KPIs (010): projected into
 		// mes_kpi_snapshots, and a crit breach becomes an MES alert.
 		case "production.measures.rolled_up":

@@ -60,6 +60,9 @@ type Config struct {
 	// MachinesRequireFinanceAsset refuses a new machine that is not picked from
 	// Finance's asset list (MACHINES_REQUIRE_FINANCE_ASSET).
 	MachinesRequireFinanceAsset bool
+	// MachinesFromStoresDepartments: a machine Stores hands to one of these is
+	// listed as a machine to install. Empty means off.
+	MachinesFromStoresDepartments []string
 	// TechnicianDepartments are HR department codes whose people are MES
 	// technicians (MES_TECHNICIAN_DEPARTMENTS, comma-separated; default MAINT).
 	TechnicianDepartments []string
@@ -110,14 +113,15 @@ func Load() (*Config, error) {
 		KafkaQualityTopic:     getenv("KAFKA_QUALITY_TOPIC", "iag.quality"),
 		EventBusEnabled:       strings.EqualFold(getenv("EVENT_BUS_ENABLED", "true"), "true"),
 
-		UpstreamWarehouse:           strings.TrimSpace(os.Getenv("UPSTREAM_WAREHOUSE")),
-		UpstreamQC:                  strings.TrimSpace(os.Getenv("UPSTREAM_QUALITY_CONTROL")),
-		UpstreamSCM:                 strings.TrimSpace(os.Getenv("UPSTREAM_SUPPLY_CHAIN")),
-		UpstreamERP:                 strings.TrimSpace(os.Getenv("UPSTREAM_ERP")),
-		UpstreamFinance:             strings.TrimSpace(os.Getenv("UPSTREAM_FINANCE")),
-		UnitsRefreshInterval:        unitsInterval(getenv("UNITS_REFRESH_INTERVAL", "15m")),
-		MachinesRequireFinanceAsset: strings.EqualFold(strings.TrimSpace(getenv("MACHINES_REQUIRE_FINANCE_ASSET", "false")), "true"),
-		TechnicianDepartments:       splitCodes(getenv("MES_TECHNICIAN_DEPARTMENTS", "MAINT")),
+		UpstreamWarehouse:             strings.TrimSpace(os.Getenv("UPSTREAM_WAREHOUSE")),
+		UpstreamQC:                    strings.TrimSpace(os.Getenv("UPSTREAM_QUALITY_CONTROL")),
+		UpstreamSCM:                   strings.TrimSpace(os.Getenv("UPSTREAM_SUPPLY_CHAIN")),
+		UpstreamERP:                   strings.TrimSpace(os.Getenv("UPSTREAM_ERP")),
+		UpstreamFinance:               strings.TrimSpace(os.Getenv("UPSTREAM_FINANCE")),
+		UnitsRefreshInterval:          unitsInterval(getenv("UNITS_REFRESH_INTERVAL", "15m")),
+		MachinesRequireFinanceAsset:   strings.EqualFold(strings.TrimSpace(getenv("MACHINES_REQUIRE_FINANCE_ASSET", "false")), "true"),
+		MachinesFromStoresDepartments: splitCodes(getenv("MACHINES_FROM_STORES_DEPARTMENTS", "")),
+		TechnicianDepartments:         splitCodes(getenv("MES_TECHNICIAN_DEPARTMENTS", "MAINT")),
 
 		IntegrationsEnabled:        strings.EqualFold(getenv("INTEGRATIONS_ENABLED", "true"), "true"),
 		PMSyncInterval:             pmSyncInterval(getenv("MES_PM_SYNC_INTERVAL", "1h")),

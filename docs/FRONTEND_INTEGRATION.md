@@ -43,6 +43,7 @@ POST /production-runs/{id}/complete
 | Plants & sites | `GET /plants`, `GET /plants/:code`, `GET /sections?plant=` |
 | Asset registry | `GET /assets`, `GET /assets/:tag`, `PATCH /assets/:tag` |
 | Registering a machine | `GET /assets/finance-options` lists Finance's assets not yet registered (no cost); `POST /assets` with `finance_asset_ref` takes the tag from the asset. Required when `MACHINES_REQUIRE_FINANCE_ASSET=true` |
+| Machines to install | `GET /assets/from-stores` lists machines Stores handed to a department in `MACHINES_FROM_STORES_DEPARTMENTS`; registering one with `POST /assets` takes it off the list; `POST /assets/from-stores/:tag/dismiss` `{reason}` takes off something that is not a machine |
 | Work orders | `GET /work-orders`, `POST /work-orders`, `POST /work-orders/:num/complete` |
 | Downtime | `GET /downtime-events`, `POST /downtime-events` |
 | Maintenance / PM | `GET /pm-templates`, `GET /pm-schedules`, `GET /maintenance/calendar` |

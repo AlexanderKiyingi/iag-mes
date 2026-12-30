@@ -488,6 +488,16 @@ func (s *Store) afterInstallationWork(ctx context.Context, wo *WorkOrder) {
 			}
 		}
 		_ = s.mergeAssetAttrs(ctx, wo.AssetTag, patch)
+		// Finance puts the asset in service from this. A machine that is not
+		// from Finance's list has nobody to tell.
+		if ref := asset.FinanceAssetRef; s.bus != nil && ref != nil && *ref != "" {
+			s.bus.Publish(ctx, events.TypeAssetCommissioned, map[string]any{
+				"asset_tag":         wo.AssetTag,
+				"finance_asset_ref": *ref,
+				"commissioned_on":   day,
+				"work_order_num":    wo.Num,
+			}, wo.AssetTag)
+		}
 		handover := handoverOf(wo.Attrs)
 		names := []string{}
 		for _, p := range HandoverParties {
