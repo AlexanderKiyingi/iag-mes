@@ -52,7 +52,9 @@ jobs:
         run: go vet ./...
 
       - name: Test
-        run: go test ./...
+        # One package at a time: they share a database, and the migration tests
+        # replay every migration, which can deadlock with another package's writes.
+        run: go test -p 1 ./...
         env:
           DATABASE_URL: postgres://iag:iag_dev@localhost:5432/iag_platform?sslmode=disable&search_path=mes
           # Database-backed tests gate on this (none exist yet; the

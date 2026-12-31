@@ -82,11 +82,11 @@ func TestLines(t *testing.T) {
 	whole := call(save, "", line("Whole bean packaging", "packaging", step("Pack", pkb)), 201, "LINE-")
 
 	roast, silos, grind := step("Roast", rst1, rst2), step("Silos", silo), step("Grind", grd)
-	roast.CountsOutput, silos.IsStorage, grind.TakesPart = true, true, true
+	roast.CountsOutput, roast.OwnProducts, silos.IsStorage, grind.TakesPart = true, true, true, true
 	silos.Feeds, grind.Feeds = []string{whole.Code}, []string{ground.Code}
 	in := line("Production", "production", roast, silos, grind)
 	prod := call(save, "", in, 201, "")
-	if len(prod.Steps) != 3 || len(prod.Steps[0].Machines) != 2 || !prod.Steps[0].CountsOutput || prod.Steps[2].CountsOutput ||
+	if len(prod.Steps) != 3 || len(prod.Steps[0].Machines) != 2 || !prod.Steps[0].CountsOutput || !prod.Steps[0].OwnProducts || prod.Steps[1].OwnProducts || prod.Steps[2].CountsOutput ||
 		!prod.Steps[1].IsStorage || !prod.Steps[2].TakesPart || prod.Steps[2].Feeds[0].Code != ground.Code || prod.SectionName != "Roastery 1" {
 		t.Fatalf("saved line: %+v", prod)
 	}
