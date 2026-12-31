@@ -41,7 +41,7 @@ POST /production-runs/{id}/complete
 | UI pane | Primary endpoints |
 |---------|-------------------|
 | Plants & sites | `GET /plants`, `GET /plants/:code`, `GET /sections?plant=` |
-| Lines | `GET /lines?plant=`, `GET /lines/:code`; `POST /lines` and `PUT /lines/:code` take the whole line: `{name, kind, status, plant_code, section_code, version, steps: [{name, takes_part, is_storage, counts_output, own_products, machines: [tag], feeds: [line code]}]}`. A `PUT` whose `version` is old is refused (409). A machine is on one line at most; the last step counts output unless another is marked. Changing takes `mes.change_asset` |
+| Lines | `GET /lines?plant=`, `GET /lines/:code`; `POST /lines` and `PUT /lines/:code` take the whole line: `{name, kind, status, plant_code, section_code, version, steps: [{name, takes_part, is_storage, counts_output, own_products, machines: [tag], feeds: [line code]}]}`. A `PUT` whose `version` is old is refused (409). `GET /lines` also gives `removed: [{code, name, plant_code}]`, the lines that are gone, so records that quote one can still name it. A machine is on one line at most; the last step counts output unless another is marked. Changing takes `mes.change_asset` |
 | Machine types | `GET /machine-types`; `POST /machine-types` `{name}`; `PATCH /machine-types/:name` `{name, active}`. A rename changes the machines and maintenance templates of that type. Changing takes `mes.change_asset` |
 | Asset registry | `GET /assets`, `GET /assets/:tag`, `PATCH /assets/:tag` |
 | Registering a machine | `GET /assets/finance-options` lists Finance's assets not yet registered (no cost); `POST /assets` with `finance_asset_ref` takes the tag from the asset. Required when `MACHINES_REQUIRE_FINANCE_ASSET=true` |

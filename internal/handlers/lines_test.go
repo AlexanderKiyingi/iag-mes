@@ -161,6 +161,22 @@ func TestLines(t *testing.T) {
 	call((*API).DeleteLine, prod.Code, nil, 204, "")
 	call((*API).DeleteLine, ground.Code, nil, 204, "")
 	call((*API).GetLine, ground.Code, nil, 404, "")
+	call((*API).DeleteLine, ground.Code, nil, 404, "")
+	// Gone, but a packing run that quotes its number can still be named.
+	kept, err := st.RemovedLines(ctx, park)
+	if err != nil || len(kept) != 2 || kept[0].Name != "Roast and grind" && kept[1].Name != "Roast and grind" {
+		t.Fatalf("removed lines: %+v %v", kept, err)
+	}
+	// Its machines are free, and the next line does not take its number.
+	next := call(save, "", line("Next", "production", step("Roast", grd)), 201, "")
+	for _, k := range kept {
+		if k.Code == next.Code {
+			t.Fatalf("number %s was used again", k.Code)
+		}
+	}
+	if err := st.DeleteLine(ctx, next.Code, "t"); err != nil {
+		t.Fatal(err)
+	}
 	if all, err := st.ListLines(ctx, park); err != nil || len(all) != 2 {
 		t.Fatalf("lines left: %d %v", len(all), err)
 	}
