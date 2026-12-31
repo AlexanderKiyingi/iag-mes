@@ -91,8 +91,9 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		// tool edits it or sets it inactive. The permission is Finance's, held
 		// by finance-controller and finance-administrator (auth seed).
 		v1.DELETE("/plants/:code", appmw.RequireHolder(PlantDeletePermission), api.DeletePlant)
-		v1.GET("/assets/:tag/telemetry", appmw.RequirePermission("mes.view_telemetry"), api.ListTelemetry)
-		v1.GET("/telemetry/history", appmw.RequirePermission("mes.view_telemetry"), api.ListTelemetryHistory)
+		// Quality control copies instrument readings with its service login.
+		v1.GET("/assets/:tag/telemetry", appmw.RequireServiceOrPermission("mes.view_telemetry"), api.ListTelemetry)
+		v1.GET("/telemetry/history", appmw.RequireServiceOrPermission("mes.view_telemetry"), api.ListTelemetryHistory)
 		v1.POST("/telemetry/ingest", appmw.RequirePermission("mes.change_asset"), api.IngestTelemetryBatch)
 		v1.POST("/assets/:tag/telemetry", appmw.RequirePermission("mes.change_asset"), api.UpsertTelemetry)
 
