@@ -183,8 +183,8 @@ func (s *Store) DeleteSection(ctx context.Context, plantCode, sectionCode string
 	}
 	return s.deleteRegisterRow(ctx, registerDelete{
 		table: "mes_sections", keyCol: "id", key: id,
-		noun: "shop floor", hint: "move its machines first",
-		refs: []tableRef{{"mes_assets", "section_id", "machines"}},
+		noun: "shop floor", hint: "move them first",
+		refs: []tableRef{{"mes_assets", "section_id", "machines"}, {"mes_lines", "section_id", "lines"}},
 	})
 }
 

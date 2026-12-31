@@ -41,6 +41,7 @@ POST /production-runs/{id}/complete
 | UI pane | Primary endpoints |
 |---------|-------------------|
 | Plants & sites | `GET /plants`, `GET /plants/:code`, `GET /sections?plant=` |
+| Lines | `GET /lines?plant=`, `GET /lines/:code`; `POST /lines` and `PUT /lines/:code` take the whole line: `{name, kind, status, plant_code, section_code, version, steps: [{name, takes_part, is_storage, counts_output, machines: [tag], feeds: [line code]}]}`. A `PUT` whose `version` is old is refused (409). A machine is on one line at most; the last step counts output unless another is marked. Changing takes `mes.change_asset` |
 | Asset registry | `GET /assets`, `GET /assets/:tag`, `PATCH /assets/:tag` |
 | Registering a machine | `GET /assets/finance-options` lists Finance's assets not yet registered (no cost); `POST /assets` with `finance_asset_ref` takes the tag from the asset. Required when `MACHINES_REQUIRE_FINANCE_ASSET=true` |
 | Linking a registered machine to its asset | `GET /assets/finance-options?for=<tag>` lists what it can be; `POST /assets/:tag/finance-claim` `{asset_ref}` suggests one, `DELETE` takes it back. `finance_claim` on the machine shows a suggestion waiting or refused. Finance answers with `GET /finance-claims`, `POST /finance-claims/:id/confirm` and `/refuse` `{reason}` (`finance.run_depreciation` or `finance.change_ledger`). The tag never changes |

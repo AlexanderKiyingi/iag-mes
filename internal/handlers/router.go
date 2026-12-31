@@ -68,6 +68,15 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.PATCH("/plants/:code/sections/:section", appmw.RequirePermission("mes.change_plant"), api.PatchSection)
 		v1.GET("/plants/:code/shifts", appmw.RequirePermission("mes.view_shift"), api.ListShiftDefinitions)
 
+		// Lines (029). Maintenance sets them up (user, 2026-12-31), so changing
+		// one takes the machine permission: change_plant is also held by people
+		// who add shop floors from the Production app.
+		v1.GET("/lines", appmw.RequireServiceOrPermission("mes.view_plant"), api.ListLines)
+		v1.GET("/lines/:code", appmw.RequireServiceOrPermission("mes.view_plant"), api.GetLine)
+		v1.POST("/lines", appmw.RequirePermission("mes.change_asset"), api.SaveLine)
+		v1.PUT("/lines/:code", appmw.RequirePermission("mes.change_asset"), api.SaveLine)
+		v1.DELETE("/lines/:code", appmw.RequirePermission("mes.change_asset"), api.DeleteLine)
+
 		v1.GET("/assets", appmw.RequirePermission("mes.view_asset"), api.ListAssets)
 		v1.POST("/assets", appmw.RequirePermission("mes.change_asset"), api.CreateAsset)
 		v1.GET("/assets/finance-options", appmw.RequirePermission("mes.change_asset"), api.FinanceAssetOptions)

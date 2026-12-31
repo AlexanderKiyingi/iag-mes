@@ -588,6 +588,15 @@ func (s *Store) PatchAsset(ctx context.Context, tag string, patch AssetPatch) (*
 		if patch.PlantID != nil && *patch.PlantID != plantID {
 			return nil, fmt.Errorf("%w: plant_id disagrees with the shop floor's factory; send section_id alone", ErrBadInput)
 		}
+		if cur.PlantID == nil || *cur.PlantID != plantID {
+			line, err := s.machineLine(ctx, tag)
+			if err != nil {
+				return nil, err
+			}
+			if line != "" {
+				return nil, fmt.Errorf("%w: %s is on %s, so it cannot move to another factory. Take it off the line first", ErrConflict, tag, line)
+			}
+		}
 		cur.SectionID = *patch.SectionID
 		cur.PlantID = &plantID
 	}
@@ -722,6 +731,14 @@ func (s *Store) DeleteAsset(ctx context.Context, tag string) error {
 	}
 	if err != nil {
 		return err
+	}
+	// The row lock above also holds off a line being saved with this machine.
+	line, err := s.machineLine(ctx, tag)
+	if err != nil {
+		return err
+	}
+	if line != "" {
+		return fmt.Errorf("%w: %s is on %s. Take it off the line first", ErrConflict, tag, line)
 	}
 	// Read the machine while it still exists: the deletion is announced so
 	// iag-production can drop its projected row, and the announcement carries
