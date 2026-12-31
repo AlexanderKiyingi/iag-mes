@@ -43,6 +43,7 @@ POST /production-runs/{id}/complete
 | Plants & sites | `GET /plants`, `GET /plants/:code`, `GET /sections?plant=` |
 | Asset registry | `GET /assets`, `GET /assets/:tag`, `PATCH /assets/:tag` |
 | Registering a machine | `GET /assets/finance-options` lists Finance's assets not yet registered (no cost); `POST /assets` with `finance_asset_ref` takes the tag from the asset. Required when `MACHINES_REQUIRE_FINANCE_ASSET=true` |
+| Linking a registered machine to its asset | `GET /assets/finance-options?for=<tag>` lists what it can be; `POST /assets/:tag/finance-claim` `{asset_ref}` suggests one, `DELETE` takes it back. `finance_claim` on the machine shows a suggestion waiting or refused. Finance answers with `GET /finance-claims`, `POST /finance-claims/:id/confirm` and `/refuse` `{reason}` (`finance.run_depreciation` or `finance.change_ledger`). The tag never changes |
 | Machines to install | `GET /assets/from-stores` lists machines Stores handed to an installing department; registering one with `POST /assets` takes it off the list; `POST /assets/from-stores/:tag/dismiss` `{reason}` takes off something that is not a machine |
 | Installing departments | `GET /settings/install-departments` → `{departments, source, updated_by, updated_at, options}` (`options` = Stores' list, null when Stores could not be read); `PUT` `{departments: [codes]}`, empty turns the step off. Until it is saved, `MACHINES_FROM_STORES_DEPARTMENTS` applies |
 | Work orders | `GET /work-orders`, `POST /work-orders`, `POST /work-orders/:num/complete` |

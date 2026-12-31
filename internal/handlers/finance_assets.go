@@ -20,13 +20,15 @@ type FinanceAssets interface {
 
 const (
 	msgFinanceOff  = "Finance is not connected to Maintenance (UPSTREAM_FINANCE), so its asset list cannot be read"
-	msgFinanceDown = "Finance's asset list could not be read, so the machine was not saved. Try again in a moment."
+	msgFinanceDown = "Finance's asset list could not be read, so this was not saved. Try again in a moment."
 	msgAssetNeeded = "Pick the machine from Finance's asset list. If it is not there, ask Finance to register it first."
 )
 
 // FinanceAssetOptions serves GET /assets/finance-options: the assets a new
 // machine can be registered from. Read with this service's own sign-in, so the
-// people here need no finance permission and never see a cost.
+// people here need no finance permission and never see a cost. ?for=<tag> lists
+// what an existing machine can be linked to: an asset with the machine's own
+// tag is not taken by another.
 func (a *API) FinanceAssetOptions(c *gin.Context) {
 	if a.Finance == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": msgFinanceOff})
@@ -43,9 +45,15 @@ func (a *API) FinanceAssetOptions(c *gin.Context) {
 		writeStoreError(c, err)
 		return
 	}
+	own := strings.TrimSpace(c.Query("for"))
+	waiting, err := a.Store.WaitingAssetRefs(c.Request.Context(), own)
+	if err != nil {
+		writeStoreError(c, err)
+		return
+	}
 	items := []gin.H{}
 	for _, f := range assets {
-		if taken[f.AssetRef] {
+		if waiting[f.AssetRef] || (taken[f.AssetRef] && f.AssetRef != own) {
 			continue
 		}
 		items = append(items, gin.H{"asset_ref": f.AssetRef, "description": f.Description, "category": f.Category, "status": f.Status})
@@ -69,22 +77,8 @@ func (a *API) fromFinanceAsset(c *gin.Context, m *store.Asset) bool {
 		}
 		return true
 	}
-	if a.Finance == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": msgFinanceOff})
-		return false
-	}
-	f, err := a.Finance.GetFixedAsset(c.Request.Context(), ref)
-	if err != nil {
-		slog.Error("finance asset lookup", "ref", ref, "err", err)
-		c.JSON(http.StatusBadGateway, gin.H{"error": msgFinanceDown})
-		return false
-	}
+	f := a.heldAsset(c, ref)
 	if f == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Finance has no asset " + ref + ". Pick one from the list."})
-		return false
-	}
-	if f.Status != "active" && f.Status != "under_construction" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Asset " + ref + " is " + strings.ReplaceAll(f.Status, "_", " ") + " in Finance, so it cannot be registered as a machine."})
 		return false
 	}
 	// One tag for the machine everywhere.

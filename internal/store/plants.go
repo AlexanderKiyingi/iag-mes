@@ -64,18 +64,21 @@ type Asset struct {
 	VendorPartyID     *string   `json:"vendor_party_id,omitempty"`
 	WarehouseAssetTag *string   `json:"warehouse_asset_tag,omitempty"`
 	// FinanceAssetRef is the fixed asset this machine is, by Finance's tag.
-	FinanceAssetRef *string        `json:"finance_asset_ref,omitempty"`
-	OEEPct          *float64       `json:"oee_pct,omitempty"`
-	MTBFHours       *float64       `json:"mtbf_hours,omitempty"`
-	SensorCount     int            `json:"sensor_count"`
-	PurchasedOn     *time.Time     `json:"purchased_on,omitempty"`
-	Location        string         `json:"location"`
-	Capacity        *float64       `json:"capacity,omitempty"`
-	CapacityUnit    string         `json:"capacity_unit"`
-	PlantID         *uuid.UUID     `json:"plant_id,omitempty"`
-	Attrs           map[string]any `json:"attrs"`
-	CreatedAt       time.Time      `json:"created_at"`
-	UpdatedAt       time.Time      `json:"updated_at"`
+	FinanceAssetRef *string `json:"finance_asset_ref,omitempty"`
+	// FinanceClaim is what Maintenance last suggested for a machine that has no
+	// Finance asset, while it waits or after Finance refused it.
+	FinanceClaim *FinanceClaim  `json:"finance_claim,omitempty"`
+	OEEPct       *float64       `json:"oee_pct,omitempty"`
+	MTBFHours    *float64       `json:"mtbf_hours,omitempty"`
+	SensorCount  int            `json:"sensor_count"`
+	PurchasedOn  *time.Time     `json:"purchased_on,omitempty"`
+	Location     string         `json:"location"`
+	Capacity     *float64       `json:"capacity,omitempty"`
+	CapacityUnit string         `json:"capacity_unit"`
+	PlantID      *uuid.UUID     `json:"plant_id,omitempty"`
+	Attrs        map[string]any `json:"attrs"`
+	CreatedAt    time.Time      `json:"created_at"`
+	UpdatedAt    time.Time      `json:"updated_at"`
 }
 
 func scanAttrs(raw []byte) map[string]any {
@@ -418,7 +421,11 @@ func (s *Store) ListAssets(ctx context.Context, filter AssetFilter) ([]Asset, er
 		return nil, err
 	}
 	defer rows.Close()
-	return scanAssets(rows)
+	out, err := scanAssets(rows)
+	if err != nil {
+		return nil, err
+	}
+	return out, s.attachClaims(ctx, out)
 }
 
 type AssetFilter struct {
@@ -437,7 +444,15 @@ func (s *Store) GetAssetByTag(ctx context.Context, tag string) (*Asset, error) {
 		JOIN mes_sections sec ON sec.id = a.section_id
 		JOIN mes_plants p ON p.id = sec.plant_id
 		WHERE a.tag = $1`, tag)
-	return scanAssetRow(row)
+	a, err := scanAssetRow(row)
+	if err != nil {
+		return nil, err
+	}
+	one := []Asset{*a}
+	if err := s.attachClaims(ctx, one); err != nil {
+		return nil, err
+	}
+	return &one[0], nil
 }
 
 func (s *Store) CreateAsset(ctx context.Context, sectionID uuid.UUID, a Asset) (*Asset, error) {
@@ -522,7 +537,7 @@ func (s *Store) PatchAsset(ctx context.Context, tag string, patch AssetPatch) (*
 			have = *cur.FinanceAssetRef
 		}
 		if strings.TrimSpace(*patch.FinanceAssetRef) != have {
-			return nil, fmt.Errorf("%w: a machine's Finance asset is set when it is registered and cannot be changed", ErrBadInput)
+			return nil, fmt.Errorf("%w: suggest the Finance asset for a registered machine; Finance confirms it", ErrBadInput)
 		}
 	}
 	if patch.Name != nil {
@@ -530,6 +545,12 @@ func (s *Store) PatchAsset(ctx context.Context, tag string, patch AssetPatch) (*
 	}
 	if patch.Status != nil {
 		cur.Status = *patch.Status
+	}
+	if patch.Category != nil && strings.TrimSpace(*patch.Category) != "" {
+		cur.Category = strings.TrimSpace(*patch.Category)
+	}
+	if patch.Criticality != nil {
+		cur.Criticality = *patch.Criticality
 	}
 	if patch.OEEPct != nil {
 		cur.OEEPct = patch.OEEPct
@@ -573,9 +594,10 @@ func (s *Store) PatchAsset(ctx context.Context, tag string, patch AssetPatch) (*
 	attrs, _ := json.Marshal(cur.Attrs)
 	_, err = s.pool.Exec(ctx, `
 		UPDATE mes_assets SET name=$2, status=$3, oee_pct=$4, mtbf_hours=$5, attrs=$6::jsonb,
-		    purchased_on=$7, location=$8, capacity=$9, capacity_unit=$10, plant_id=$11, section_id=$12, updated_at=NOW()
+		    purchased_on=$7, location=$8, capacity=$9, capacity_unit=$10, plant_id=$11, section_id=$12, category=$13, criticality=$14, updated_at=NOW()
 		WHERE tag=$1`, tag, cur.Name, cur.Status, cur.OEEPct, cur.MTBFHours, attrs,
-		cur.PurchasedOn, cur.Location, cur.Capacity, cur.CapacityUnit, cur.PlantID, cur.SectionID)
+		cur.PurchasedOn, cur.Location, cur.Capacity, cur.CapacityUnit, cur.PlantID, cur.SectionID,
+		cur.Category, cur.Criticality)
 	if err != nil {
 		return nil, err
 	}
@@ -590,6 +612,8 @@ func (s *Store) PatchAsset(ctx context.Context, tag string, patch AssetPatch) (*
 type AssetPatch struct {
 	Name         *string        `json:"name"`
 	Status       *string        `json:"status"`
+	Category     *string        `json:"category"`
+	Criticality  *string        `json:"criticality"`
 	OEEPct       *float64       `json:"oee_pct"`
 	MTBFHours    *float64       `json:"mtbf_hours"`
 	Attrs        map[string]any `json:"attrs"`
@@ -602,7 +626,8 @@ type AssetPatch struct {
 	// reads derive plant_code through the section, and plant_id is the
 	// denormalised copy, so the two are written together here.
 	SectionID *uuid.UUID `json:"section_id"`
-	// FinanceAssetRef cannot change; read so a different one is refused.
+	// FinanceAssetRef is not changed here (see finance_claims.go); read so a
+	// different one is refused.
 	FinanceAssetRef *string `json:"finance_asset_ref"`
 }
 

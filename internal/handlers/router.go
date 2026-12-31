@@ -78,6 +78,13 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.PUT("/settings/install-departments", appmw.RequirePermission("mes.change_asset"), api.SetInstallDepartments)
 		v1.GET("/assets/:tag", appmw.RequirePermission("mes.view_asset"), api.GetAsset)
 		v1.PATCH("/assets/:tag", appmw.RequirePermission("mes.change_asset"), api.PatchAsset)
+		// Linking a machine that is already registered to its fixed asset:
+		// Maintenance suggests, and only Finance confirms or refuses.
+		v1.POST("/assets/:tag/finance-claim", appmw.RequirePermission("mes.change_asset"), api.SuggestFinanceAsset)
+		v1.DELETE("/assets/:tag/finance-claim", appmw.RequirePermission("mes.change_asset"), api.WithdrawFinanceAsset)
+		v1.GET("/finance-claims", appmw.RequireHolder(FinanceClaimPermissions...), api.FinanceClaims)
+		v1.POST("/finance-claims/:id/confirm", appmw.RequireHolder(FinanceClaimPermissions...), api.ConfirmFinanceClaim)
+		v1.POST("/finance-claims/:id/refuse", appmw.RequireHolder(FinanceClaimPermissions...), api.RefuseFinanceClaim)
 		// Same permission as the patch: deleting a machine with no history is a
 		// correction, not a wider power, and a new permission code would have to
 		// be seeded in iag-authentication before anyone held it.
