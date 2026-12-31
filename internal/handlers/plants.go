@@ -271,6 +271,16 @@ func (a *API) PatchAsset(c *gin.Context) {
 		}
 		patch.Status = &status
 	}
+	if patch.Criticality != nil {
+		criticality, ok := store.Canonical(store.AssetCriticalities, *patch.Criticality)
+		if !ok || criticality == "" {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error": "criticality must be one of: " + store.Allowed(store.AssetCriticalities),
+			})
+			return
+		}
+		patch.Criticality = &criticality
+	}
 	item, err := a.Store.PatchAsset(c.Request.Context(), c.Param("tag"), patch)
 	if err != nil {
 		writeStoreError(c, err)
