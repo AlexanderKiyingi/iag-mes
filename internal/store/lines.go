@@ -41,12 +41,15 @@ type Line struct {
 
 // LineStep is one step of a line. Its machines work side by side.
 type LineStep struct {
-	Name         string        `json:"name"`
-	TakesPart    bool          `json:"takes_part"`
-	IsStorage    bool          `json:"is_storage"`
-	CountsOutput bool          `json:"counts_output"`
-	Machines     []LineMachine `json:"machines"`
-	Feeds        []LineLink    `json:"feeds"`
+	Name         string `json:"name"`
+	TakesPart    bool   `json:"takes_part"`
+	IsStorage    bool   `json:"is_storage"`
+	CountsOutput bool   `json:"counts_output"`
+	// OwnProducts: each machine on the step makes its own product, so none
+	// stands in for another.
+	OwnProducts bool          `json:"own_products"`
+	Machines    []LineMachine `json:"machines"`
+	Feeds       []LineLink    `json:"feeds"`
 }
 
 type LineMachine struct {
@@ -79,6 +82,7 @@ type LineStepInput struct {
 	TakesPart    bool     `json:"takes_part"`
 	IsStorage    bool     `json:"is_storage"`
 	CountsOutput bool     `json:"counts_output"`
+	OwnProducts  bool     `json:"own_products"`
 	Machines     []string `json:"machines"`
 	Feeds        []string `json:"feeds"`
 }
@@ -195,7 +199,7 @@ func (s *Store) lines(ctx context.Context, where, arg string) ([]Line, error) {
 	type place struct{ line, step int }
 	steps := map[uuid.UUID]place{}
 	rows, err = tx.Query(ctx, `
-		SELECT id, line_id, name, takes_part, is_storage, counts_output
+		SELECT id, line_id, name, takes_part, is_storage, counts_output, own_products
 		FROM mes_line_steps WHERE line_id = ANY($1) ORDER BY line_id, position`, ids)
 	if err != nil {
 		return nil, err
@@ -203,7 +207,7 @@ func (s *Store) lines(ctx context.Context, where, arg string) ([]Line, error) {
 	for rows.Next() {
 		var id, line uuid.UUID
 		st := LineStep{Machines: []LineMachine{}, Feeds: []LineLink{}}
-		if err := rows.Scan(&id, &line, &st.Name, &st.TakesPart, &st.IsStorage, &st.CountsOutput); err != nil {
+		if err := rows.Scan(&id, &line, &st.Name, &st.TakesPart, &st.IsStorage, &st.CountsOutput, &st.OwnProducts); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -342,8 +346,8 @@ func (s *Store) SaveLine(ctx context.Context, code string, in LineInput, actor s
 	for i, st := range in.Steps {
 		var stepID uuid.UUID
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO mes_line_steps (line_id, position, name, takes_part, is_storage, counts_output)
-			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, id, i+1, st.Name, st.TakesPart, st.IsStorage, st.CountsOutput).Scan(&stepID); err != nil {
+			INSERT INTO mes_line_steps (line_id, position, name, takes_part, is_storage, counts_output, own_products)
+			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, id, i+1, st.Name, st.TakesPart, st.IsStorage, st.CountsOutput, st.OwnProducts).Scan(&stepID); err != nil {
 			return nil, err
 		}
 		for _, tag := range st.Machines {

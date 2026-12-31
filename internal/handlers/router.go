@@ -77,6 +77,11 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.PUT("/lines/:code", appmw.RequirePermission("mes.change_asset"), api.SaveLine)
 		v1.DELETE("/lines/:code", appmw.RequirePermission("mes.change_asset"), api.DeleteLine)
 
+		// Machine types (030), the list a machine's type is picked from.
+		v1.GET("/machine-types", appmw.RequireServiceOrPermission("mes.view_plant"), api.ListMachineTypes)
+		v1.POST("/machine-types", appmw.RequirePermission("mes.change_asset"), api.SaveMachineType)
+		v1.PATCH("/machine-types/:name", appmw.RequirePermission("mes.change_asset"), api.SaveMachineType)
+
 		v1.GET("/assets", appmw.RequirePermission("mes.view_asset"), api.ListAssets)
 		v1.POST("/assets", appmw.RequirePermission("mes.change_asset"), api.CreateAsset)
 		v1.GET("/assets/finance-options", appmw.RequirePermission("mes.change_asset"), api.FinanceAssetOptions)
