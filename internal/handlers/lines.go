@@ -9,14 +9,19 @@ import (
 	"iag-mes/backend/internal/store"
 )
 
-// ListLines serves GET /lines?plant=.
+// ListLines serves GET /lines?plant=. `removed` names the lines that are gone.
 func (a *API) ListLines(c *gin.Context) {
 	items, err := a.Store.ListLines(c.Request.Context(), c.Query("plant"))
 	if err != nil {
 		writeStoreError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
+	removed, err := a.Store.RemovedLines(c.Request.Context(), c.Query("plant"))
+	if err != nil {
+		writeStoreError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items), "removed": removed})
 }
 
 // GetLine serves GET /lines/:code.
@@ -51,7 +56,7 @@ func (a *API) SaveLine(c *gin.Context) {
 
 // DeleteLine serves DELETE /lines/:code.
 func (a *API) DeleteLine(c *gin.Context) {
-	if err := a.Store.DeleteLine(c.Request.Context(), c.Param("code")); err != nil {
+	if err := a.Store.DeleteLine(c.Request.Context(), c.Param("code"), appmw.ActorName(c)); err != nil {
 		writeStoreError(c, err)
 		return
 	}

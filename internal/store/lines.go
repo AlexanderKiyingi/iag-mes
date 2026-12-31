@@ -423,9 +423,26 @@ func feed(ctx context.Context, tx pgx.Tx, stepID, lineID, plantID uuid.UUID, to 
 	return err
 }
 
-// DeleteLine removes a line set up by mistake. Its machines stay, on no line.
+// RemovedLine is what is kept of a line once it is removed.
+type RemovedLine struct {
+	Code      string `json:"code"`
+	Name      string `json:"name"`
+	PlantCode string `json:"plant_code"`
+}
+
+// RemovedLines names the lines that are gone, for records that still quote them.
+func (s *Store) RemovedLines(ctx context.Context, plantCode string) ([]RemovedLine, error) {
+	rows, err := s.pool.Query(ctx, `SELECT code, name, plant_code FROM mes_removed_lines WHERE $1 = '' OR plant_code = $1 ORDER BY code`, plantCode)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[RemovedLine])
+}
+
+// DeleteLine removes a line. Its machines stay, on no line, and its number and
+// name are kept: Production's packing runs quote them, unseen from here.
 // One another line feeds is refused: that line's setup would change unseen.
-func (s *Store) DeleteLine(ctx context.Context, code string) error {
+func (s *Store) DeleteLine(ctx context.Context, code, actor string) error {
 	l, err := s.GetLine(ctx, code)
 	if err != nil {
 		return err
@@ -433,10 +450,17 @@ func (s *Store) DeleteLine(ctx context.Context, code string) error {
 	if len(l.FedBy) > 0 {
 		return fmt.Errorf("%w: %s feeds this line. Take that off first", ErrConflict, l.FedBy[0].Name)
 	}
-	_, err = s.pool.Exec(ctx, `DELETE FROM mes_lines WHERE code = $1`, code)
+	done, err := s.pool.Exec(ctx, `
+		WITH gone AS (DELETE FROM mes_lines WHERE code = $1 RETURNING code, name, kind, section_id)
+		INSERT INTO mes_removed_lines (code, name, kind, plant_code, section_name, removed_by)
+		SELECT gone.code, gone.name, gone.kind, p.code, sec.name, $2
+		FROM gone JOIN mes_sections sec ON sec.id = gone.section_id JOIN mes_plants p ON p.id = sec.plant_id`, code, actor)
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "23503" {
 		return fmt.Errorf("%w: another line feeds this one. Take that off first", ErrConflict)
+	}
+	if err == nil && done.RowsAffected() == 0 {
+		return ErrNotFound
 	}
 	return err
 }
