@@ -42,7 +42,9 @@ type FaultReportInput struct {
 	Description    string `json:"description"`
 	MachineStopped bool   `json:"machine_stopped"`
 	// Severity is crit/warn/info. A stopped machine is always crit.
-	Severity    string `json:"severity"`
+	Severity string `json:"severity"`
+	// ReasonCode is one of GET /request-reasons. Optional: sensor rules have none.
+	ReasonCode  string `json:"reason_code"`
 	Attachments []any  `json:"attachments,omitempty"`
 }
 
@@ -98,6 +100,13 @@ func (s *Store) createFaultReport(ctx context.Context, in FaultReportInput, repo
 	}
 	if len(in.Attachments) > 0 {
 		attrs["attachments"] = in.Attachments
+	}
+	if strings.TrimSpace(in.ReasonCode) != "" {
+		why, err := s.requestReason(ctx, in.ReasonCode)
+		if err != nil {
+			return nil, err
+		}
+		attrs["reason_code"], attrs["reason"] = why.Code, why.Label
 	}
 	for k, v := range extra {
 		attrs[k] = v
@@ -257,6 +266,17 @@ func (s *Store) ConvertFaultReport(ctx context.Context, id uuid.UUID, in FaultRe
 	if tag == "" {
 		tag = report.Source
 	}
+	woAttrs := map[string]any{
+		"fault_report_id": report.ID.String(),
+		"description":     report.Attrs["description"],
+		"reported_by":     report.Attrs["reported_by"],
+		"raised_by":       actor,
+		"team_id":         team["team_id"],
+		"team":            team["team"],
+	}
+	if code, ok := report.Attrs["reason_code"]; ok {
+		woAttrs["reason_code"], woAttrs["reason"] = code, report.Attrs["reason"]
+	}
 	wo, err := s.CreateWorkOrder(ctx, WorkOrder{
 		Num:      num,
 		Title:    title,
@@ -266,14 +286,7 @@ func (s *Store) ConvertFaultReport(ctx context.Context, id uuid.UUID, in FaultRe
 		Status:   "open",
 		Assignee: in.Assignee,
 		DueAt:    in.DueAt,
-		Attrs: map[string]any{
-			"fault_report_id": report.ID.String(),
-			"description":     report.Attrs["description"],
-			"reported_by":     report.Attrs["reported_by"],
-			"raised_by":       actor,
-			"team_id":         team["team_id"],
-			"team":            team["team"],
-		},
+		Attrs:    woAttrs,
 	})
 	if err != nil {
 		return nil, nil, err
