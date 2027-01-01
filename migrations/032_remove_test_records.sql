@@ -31,6 +31,8 @@ BEGIN
   IF c > 0 THEN RAISE EXCEPTION '% technicians belong to the test factories', c; END IF;
 
   EXECUTE format(put, 'mes_alerts', 'source = ANY($1) OR (source = ''production'' AND (attrs->>''scope_key'' = ANY($1) OR attrs->>''plant_code'' = ANY($2)))') USING tags, plants;
+  -- Factory figures Production worked out from a test machine alone.
+  EXECUTE format(put, 'mes_kpi_snapshots', 'source = ''production'' AND COALESCE(asset_tag, '''') = '''' AND scope_type <> ''asset'' AND EXISTS (SELECT 1 FROM mes_kpi_snapshots k WHERE k.asset_tag = ANY($1) AND k.plant_code = t.plant_code AND k.recorded_at = t.recorded_at) AND NOT EXISTS (SELECT 1 FROM mes_kpi_snapshots k WHERE k.asset_tag <> ALL($1) AND k.asset_tag <> '''' AND k.plant_code = t.plant_code AND k.recorded_at = t.recorded_at)') USING tags;
   -- Everything that names a test machine or factory. The audit tables name
   -- neither this way, so who did what is kept.
   FOR r IN SELECT k.table_name AS t, k.column_name AS col FROM information_schema.columns k
