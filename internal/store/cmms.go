@@ -196,6 +196,18 @@ func (s *Store) ListDowntimeEvents(ctx context.Context, assetTag, state string, 
 		q += ` AND state <> 'scheduled'`
 	}
 	q += fmt.Sprintf(` ORDER BY started_at DESC, id LIMIT %d OFFSET %d`, limit, offset)
+	return s.queryDowntime(ctx, q, args...)
+}
+
+// ListDowntimeBetween is every stop that overlaps [from, to), however long ago:
+// the live log stops at its newest page. Plans and called-off stops are not in it.
+func (s *Store) ListDowntimeBetween(ctx context.Context, from, to time.Time) ([]DowntimeEvent, error) {
+	return s.queryDowntime(ctx, `SELECT `+downtimeColumns+` FROM mes_downtime_events
+		WHERE state NOT IN ('scheduled', 'cancelled') AND started_at < $2 AND COALESCE(ended_at, NOW()) > $1
+		ORDER BY started_at, id`, from, to)
+}
+
+func (s *Store) queryDowntime(ctx context.Context, q string, args ...any) ([]DowntimeEvent, error) {
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
