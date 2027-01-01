@@ -45,7 +45,7 @@ func TestShutdownFromPlanToFinish(t *testing.T) {
 		t.Fatalf("overlapping shutdown: %v", err)
 	}
 	// Planned stops are not in the live downtime log.
-	live, _ := st.ListDowntimeEvents(ctx, tag, "", 50)
+	live, _ := st.ListDowntimeEvents(ctx, tag, "", 50, 0)
 	for _, d := range live {
 		if d.Attrs["shutdown"] == sd.Code {
 			t.Fatalf("a planned stop in the live log: %+v", d)

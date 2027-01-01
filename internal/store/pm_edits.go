@@ -27,6 +27,8 @@ type PMTemplatePatch struct {
 // overdue and nothing else would bring it back.
 type PMSchedulePatch struct {
 	NextDueAt *time.Time `json:"next_due_at"`
+	// Paused stops the schedule raising jobs until it is set back to false.
+	Paused *bool `json:"paused"`
 }
 
 func (s *Store) PatchPMTemplate(ctx context.Context, id uuid.UUID, patch PMTemplatePatch) (*PMTemplate, error) {
@@ -91,8 +93,7 @@ func (s *Store) PatchPMTemplate(ctx context.Context, id uuid.UUID, patch PMTempl
 }
 
 func (s *Store) PatchPMSchedule(ctx context.Context, id uuid.UUID, patch PMSchedulePatch) (*PMSchedule, error) {
-	var sch PMSchedule
-	err := s.pool.QueryRow(ctx, `
+	sch, err := scanPMSchedule(s.pool.QueryRow(ctx, `
 		UPDATE mes_pm_schedules
 		SET next_due_at = COALESCE($2::timestamptz, next_due_at),
 		    status = CASE
@@ -100,16 +101,18 @@ func (s *Store) PatchPMSchedule(ctx context.Context, id uuid.UUID, patch PMSched
 		        WHEN $2::timestamptz < NOW() THEN 'overdue'
 		        ELSE 'scheduled'
 		    END,
+		    paused_at = CASE
+		        WHEN $3::boolean IS NULL THEN paused_at
+		        WHEN $3::boolean THEN COALESCE(paused_at, NOW())
+		    END,
 		    updated_at = NOW()
 		WHERE id = $1
-		RETURNING id, num, template_id, asset_tag, next_due_at, last_done_at, status`,
-		id, patch.NextDueAt).Scan(
-		&sch.ID, &sch.Num, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status)
+		RETURNING `+pmScheduleColumns, id, patch.NextDueAt, patch.Paused))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &sch, nil
+	return sch, nil
 }

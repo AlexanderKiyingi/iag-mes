@@ -213,32 +213,35 @@ func (s *Store) SignHandover(ctx context.Context, num, party, actor string, in H
 	if !slices.Contains(HandoverParties, party) {
 		return nil, fmt.Errorf("%w: a handover is signed by %s", ErrBadInput, strings.Join(HandoverParties, ", "))
 	}
-	wo, err := s.GetWorkOrder(ctx, num)
-	if err != nil {
-		return nil, err
-	}
+	return s.updateWorkOrder(ctx, num, func(wo *WorkOrder) (WorkOrderPatch, error) {
+		return handoverPatch(wo, party, actor, in)
+	})
+}
+
+func handoverPatch(wo *WorkOrder, party, actor string, in HandoverInput) (WorkOrderPatch, error) {
+	num := wo.Num
 	if !isType(wo, WOTypeCommissioning) {
-		return nil, fmt.Errorf("%w: %s is not a commissioning job; only commissioning has a handover", ErrBadInput, num)
+		return WorkOrderPatch{}, fmt.Errorf("%w: %s is not a commissioning job; only commissioning has a handover", ErrBadInput, num)
 	}
 	if wo.Status == "completed" || wo.Status == "cancelled" {
-		return nil, fmt.Errorf("%w: work order %s is already %s", ErrConflict, num, wo.Status)
+		return WorkOrderPatch{}, fmt.Errorf("%w: work order %s is already %s", ErrConflict, num, wo.Status)
 	}
 	if slices.Contains(acceptingParties, party) {
 		steps := checklistSteps(wo.Attrs)
 		if len(steps) == 0 {
-			return nil, fmt.Errorf("%w: %s has no acceptance tests to accept", ErrConflict, num)
+			return WorkOrderPatch{}, fmt.Errorf("%w: %s has no acceptance tests to accept", ErrConflict, num)
 		}
 		open, failed := failedOrOpen(wo.Attrs)
 		if open > 0 {
-			return nil, fmt.Errorf("%w: %d of %d acceptance tests are not marked yet", ErrConflict, open, len(steps))
+			return WorkOrderPatch{}, fmt.Errorf("%w: %d of %d acceptance tests are not marked yet", ErrConflict, open, len(steps))
 		}
 		if failed > 0 {
-			return nil, fmt.Errorf("%w: %d acceptance test(s) failed — fix and re-test before accepting the machine", ErrConflict, failed)
+			return WorkOrderPatch{}, fmt.Errorf("%w: %d acceptance test(s) failed — fix and re-test before accepting the machine", ErrConflict, failed)
 		}
 	}
 	entry, err := in.PaperSignature.entry(actor, time.Now().UTC())
 	if err != nil {
-		return nil, err
+		return WorkOrderPatch{}, err
 	}
 	signer, _ := entry["by"].(string)
 	handover := handoverOf(wo.Attrs)
@@ -248,14 +251,14 @@ func (s *Store) SignHandover(ctx context.Context, num, party, actor string, in H
 		}
 		prev, _ := handover[other].(map[string]any)
 		if by, _ := prev["by"].(string); by != "" && strings.EqualFold(by, signer) {
-			return nil, fmt.Errorf("%w: %s already signed as %s — each party is a different person", ErrConflict, signer, other)
+			return WorkOrderPatch{}, fmt.Errorf("%w: %s already signed as %s — each party is a different person", ErrConflict, signer, other)
 		}
 	}
 	if c := strings.TrimSpace(in.Company); c != "" {
 		entry["company"] = c
 	}
 	handover[party] = entry
-	return s.PatchWorkOrder(ctx, num, WorkOrderPatch{Attrs: map[string]any{"handover": handover}})
+	return WorkOrderPatch{Attrs: map[string]any{"handover": handover}}, nil
 }
 
 // withdrawAcceptance drops the engineering and production signatures. A test

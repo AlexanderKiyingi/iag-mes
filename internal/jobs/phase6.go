@@ -57,7 +57,7 @@ func GenerateAIRecommendations(ctx context.Context, st *store.Store) (int, error
 	schedules, _ := st.ListPMSchedules(ctx, "")
 	now := time.Now().UTC()
 	for _, sch := range schedules {
-		if sch.NextDueAt.Before(now) {
+		if sch.PausedAt == nil && sch.NextDueAt.Before(now) {
 			conf := 90.0
 			tag := sch.AssetTag
 			_ = st.CreateAIRecommendation(ctx, store.AIRecommendation{

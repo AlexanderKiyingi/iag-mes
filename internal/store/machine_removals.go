@@ -72,7 +72,7 @@ func (s *Store) removable(ctx context.Context, tx pgx.Tx, tag string) error {
 	var jobs, stops int
 	if err := tx.QueryRow(ctx, `
 		SELECT (SELECT COUNT(*) FROM mes_work_orders WHERE asset_tag = $1 AND status NOT IN ('completed', 'cancelled')),
-		       (SELECT COUNT(*) FROM mes_downtime_events WHERE asset_tag = $1 AND ended_at IS NULL)`, tag).Scan(&jobs, &stops); err != nil {
+		       (SELECT COUNT(*) FROM mes_downtime_events WHERE asset_tag = $1 AND ended_at IS NULL AND state <> 'cancelled')`, tag).Scan(&jobs, &stops); err != nil {
 		return err
 	}
 	if jobs > 0 {

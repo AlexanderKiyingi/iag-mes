@@ -14,7 +14,7 @@ package store
 //
 // After the first occurrence the projection assumes each job is done on the
 // day it falls due. A template with attrs.fixed_dates keeps its calendar
-// whenever the job is actually done (AdvancePMScheduleAfterComplete), so its
+// whenever the job is actually done (advanceSchedule), so its
 // dates hold; one without drifts by however late each job is finished.
 
 import (
@@ -258,7 +258,7 @@ func (s *Store) MaintenanceForecast(ctx context.Context, from, to time.Time, pla
 	rates := map[string]*float64{}
 	for _, sch := range schedules {
 		tpl, ok := tplByID[sch.TemplateID]
-		if !ok || IsCommissioningTemplate(tpl) {
+		if !ok || sch.PausedAt != nil || IsCommissioningTemplate(tpl) {
 			continue
 		}
 		asset, ok := assetByTag[sch.AssetTag]

@@ -74,10 +74,27 @@ type PMSchedule struct {
 	NextDueAt  time.Time  `json:"next_due_at"`
 	LastDoneAt *time.Time `json:"last_done_at,omitempty"`
 	Status     string     `json:"status"`
+	// PausedAt: no job is raised while it is set. SkippedAt: when a due service
+	// was last skipped by cancelling its job.
+	PausedAt  *time.Time `json:"paused_at,omitempty"`
+	SkippedAt *time.Time `json:"skipped_at,omitempty"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+const pmScheduleColumns = `id, num, template_id, asset_tag, next_due_at, last_done_at, status, paused_at, skipped_at, updated_at`
+
+func scanPMSchedule(row pgx.Row) (*PMSchedule, error) {
+	var sch PMSchedule
+	err := row.Scan(&sch.ID, &sch.Num, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status,
+		&sch.PausedAt, &sch.SkippedAt, &sch.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &sch, nil
 }
 
 func (s *Store) ListWorkOrders(ctx context.Context, status string, limit int) ([]WorkOrder, error) {
-	return s.ListWorkOrdersOfType(ctx, status, "", limit)
+	return s.ListWorkOrdersOfType(ctx, status, "", limit, 0)
 }
 
 // IsProductionWorkOrderType reports a wo_type the Production app used for its
@@ -89,10 +106,11 @@ func IsProductionWorkOrderType(woType string) bool {
 // ListWorkOrdersOfType is ListWorkOrders narrowed to one wo_type (case
 // ignored) when woType is set. The Production app reads its old batch
 // records this way instead of pulling every maintenance job.
-func (s *Store) ListWorkOrdersOfType(ctx context.Context, status, woType string, limit int) ([]WorkOrder, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
+//
+// Live jobs come first, soonest due at the top, then finished ones, newest
+// first. Read every job by asking for the next offset until a page is short.
+func (s *Store) ListWorkOrdersOfType(ctx context.Context, status, woType string, limit, offset int) ([]WorkOrder, error) {
+	limit, offset = page(limit, offset)
 	q := `SELECT id, num, title, asset_tag, wo_type, priority, status, assignee, due_at, completed_at, attrs, created_at, updated_at
 	      FROM mes_work_orders WHERE 1=1`
 	args := []any{}
@@ -104,13 +122,24 @@ func (s *Store) ListWorkOrdersOfType(ctx context.Context, status, woType string,
 		args = append(args, woType)
 		q += fmt.Sprintf(` AND lower(wo_type) = lower($%d)`, len(args))
 	}
-	q += fmt.Sprintf(` ORDER BY due_at NULLS LAST, created_at DESC LIMIT %d`, limit)
+	q += fmt.Sprintf(` ORDER BY status IN ('completed', 'cancelled'),
+	      CASE WHEN status NOT IN ('completed', 'cancelled') THEN due_at END NULLS LAST,
+	      created_at DESC, id LIMIT %d OFFSET %d`, limit, offset)
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	return scanWorkOrders(rows)
+}
+
+// page bounds a list read. A limit over the maximum is the maximum, not the
+// default: asking for more used to return fewer.
+func page(limit, offset int) (int, int) {
+	if limit <= 0 {
+		limit = 50
+	}
+	return min(limit, 200), max(offset, 0)
 }
 
 func (s *Store) GetWorkOrder(ctx context.Context, num string) (*WorkOrder, error) {
@@ -145,65 +174,8 @@ func (s *Store) CreateWorkOrder(ctx context.Context, wo WorkOrder) (*WorkOrder, 
 	return &wo, nil
 }
 
-func (s *Store) CompleteWorkOrder(ctx context.Context, num string) (*WorkOrder, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-
-	wo, err := s.getWorkOrderTx(ctx, tx, num)
-	if err != nil {
-		return nil, err
-	}
-	// Approval, checklist, sign-off and failure code (maintenance_phase2.go).
-	if err := CheckCompletion(wo); err != nil {
-		return nil, err
-	}
-	var pmScheduleID *uuid.UUID
-	_ = tx.QueryRow(ctx, `SELECT pm_schedule_id FROM mes_work_orders WHERE num=$1`, num).Scan(&pmScheduleID)
-	now := time.Now().UTC()
-	_, err = tx.Exec(ctx, `UPDATE mes_work_orders SET status='completed', completed_at=$2, updated_at=NOW() WHERE num=$1`, num, now)
-	if err != nil {
-		return nil, err
-	}
-	wo.Status = "completed"
-	wo.CompletedAt = &now
-	if s.bus != nil {
-		data := map[string]any{
-			"work_order_num": num,
-			"asset_tag":      wo.AssetTag,
-			"timestamp":      now.Format(time.RFC3339),
-		}
-		if err := s.bus.PublishTx(ctx, tx, events.TypeWorkOrderDone, data, wo.AssetTag); err != nil {
-			return nil, err
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	if pmScheduleID != nil {
-		_ = s.AdvancePMScheduleAfterComplete(ctx, *pmScheduleID)
-	}
-	// A job raised from a fault report closes the report and its stop.
-	s.completeFaultReport(ctx, wo)
-	// Installation raises commissioning; commissioning puts the machine in
-	// service (installation.go).
-	s.afterInstallationWork(ctx, wo)
-	return wo, nil
-}
-
-func (s *Store) getWorkOrderTx(ctx context.Context, tx pgx.Tx, num string) (*WorkOrder, error) {
-	row := tx.QueryRow(ctx, `
-		SELECT id, num, title, asset_tag, wo_type, priority, status, assignee, due_at, completed_at, attrs, created_at, updated_at
-		FROM mes_work_orders WHERE num = $1`, num)
-	return scanWorkOrderRow(row)
-}
-
-func (s *Store) ListDowntimeEvents(ctx context.Context, assetTag, state string, limit int) ([]DowntimeEvent, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
+func (s *Store) ListDowntimeEvents(ctx context.Context, assetTag, state string, limit, offset int) ([]DowntimeEvent, error) {
+	limit, offset = page(limit, offset)
 	q := `SELECT ` + downtimeColumns + `
 	      FROM mes_downtime_events WHERE 1=1`
 	args := []any{}
@@ -220,7 +192,7 @@ func (s *Store) ListDowntimeEvents(ctx context.Context, assetTag, state string, 
 	} else {
 		q += ` AND state <> 'scheduled'`
 	}
-	q += fmt.Sprintf(` ORDER BY started_at DESC LIMIT %d`, limit)
+	q += fmt.Sprintf(` ORDER BY started_at DESC, id LIMIT %d OFFSET %d`, limit, offset)
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -277,6 +249,11 @@ func (s *Store) CreateDowntimeEvent(ctx context.Context, d DowntimeEvent) (*Down
 		}
 		d.StartedAt = *d.PlannedStart
 		d.EndedAt = nil
+	}
+	// The zero time is not NULL, so COALESCE stored it and the stop was dated
+	// year 1, as with CreateAlert.
+	if d.StartedAt.IsZero() {
+		d.StartedAt = time.Now().UTC()
 	}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO mes_downtime_events (asset_tag, category, reason, state, started_at, ended_at,
@@ -436,6 +413,12 @@ func (s *Store) EndDowntimeEvent(ctx context.Context, id uuid.UUID) (*DowntimeEv
 	if d.State == "cancelled" {
 		return nil, fmt.Errorf("%w: that stop was cancelled", ErrBadInput)
 	}
+	// Ended already: the end that was recorded stands. A job completed the day
+	// after its stop used to stretch the stop to that day.
+	if d.State == "closed" || d.EndedAt != nil {
+		d.Attrs = scanAttrs(attrs)
+		return &d, nil
+	}
 	_, err = tx.Exec(ctx, `UPDATE mes_downtime_events SET ended_at=$2, state='closed' WHERE id=$1`, id, now)
 	if err != nil {
 		return nil, err
@@ -443,8 +426,21 @@ func (s *Store) EndDowntimeEvent(ctx context.Context, id uuid.UUID) (*DowntimeEv
 	d.EndedAt = &now
 	d.State = "closed"
 	d.Attrs = scanAttrs(attrs)
-	_, _ = tx.Exec(ctx, `UPDATE mes_assets SET status='idle', updated_at=NOW() WHERE tag=$1`, d.AssetTag)
-	if s.bus != nil {
+	// Another open stop keeps the machine down, and production sees one stop
+	// until the last has ended.
+	var stillDown bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM mes_downtime_events
+		                WHERE asset_tag = $1 AND state = 'open' AND ended_at IS NULL)`, d.AssetTag).Scan(&stillDown); err != nil {
+		return nil, err
+	}
+	if !stillDown {
+		// A machine somebody retired or restarted meanwhile keeps its status.
+		if _, err := tx.Exec(ctx, `UPDATE mes_assets SET status='idle', updated_at=NOW() WHERE tag=$1 AND status='down'`, d.AssetTag); err != nil {
+			return nil, err
+		}
+	}
+	if s.bus != nil && !stillDown {
 		data := map[string]any{
 			"asset_tag": d.AssetTag,
 			"timestamp": now.Format(time.RFC3339),
@@ -481,7 +477,7 @@ func (s *Store) ListPMTemplates(ctx context.Context) ([]PMTemplate, error) {
 }
 
 func (s *Store) ListPMSchedules(ctx context.Context, assetTag string) ([]PMSchedule, error) {
-	q := `SELECT id, num, template_id, asset_tag, next_due_at, last_done_at, status FROM mes_pm_schedules WHERE 1=1`
+	q := `SELECT ` + pmScheduleColumns + ` FROM mes_pm_schedules WHERE 1=1`
 	args := []any{}
 	if assetTag != "" {
 		q += ` AND asset_tag = $1`
@@ -495,11 +491,11 @@ func (s *Store) ListPMSchedules(ctx context.Context, assetTag string) ([]PMSched
 	defer rows.Close()
 	var out []PMSchedule
 	for rows.Next() {
-		var sch PMSchedule
-		if err := rows.Scan(&sch.ID, &sch.Num, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status); err != nil {
+		sch, err := scanPMSchedule(rows)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, sch)
+		out = append(out, *sch)
 	}
 	return out, rows.Err()
 }

@@ -76,6 +76,11 @@ func queryLimit(c *gin.Context) int {
 	return n
 }
 
+func queryOffset(c *gin.Context) int {
+	n, _ := strconv.Atoi(strings.TrimSpace(c.Query("offset")))
+	return n
+}
+
 func writeStoreError(c *gin.Context, err error) {
 	// errors.Is, not ==: a sentinel wrapped with %w to say *why* the input was
 	// refused used to miss all three of these and fall through to the 500

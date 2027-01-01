@@ -338,6 +338,11 @@ func (s *Store) completeFaultReport(ctx context.Context, wo *WorkOrder) {
 	if err != nil {
 		return
 	}
+	// The report went to another job, or was rejected, while this one was
+	// cancelled: it is not this job's to close.
+	if other, _ := report.Attrs["work_order"].(string); (other != "" && other != wo.Num) || report.Status == "false_positive" {
+		return
+	}
 	if dt, _ := report.Attrs["downtime_event_id"].(string); dt != "" {
 		if dID, err := uuid.Parse(dt); err == nil {
 			_, _ = s.EndDowntimeEvent(ctx, dID)
@@ -404,34 +409,37 @@ func checklistResultsOf(attrs map[string]any) map[int]map[string]any {
 // RecordChecklist marks steps on a work order. Entries are merged by step:
 // marking step 3 does not touch steps 1 and 2.
 func (s *Store) RecordChecklist(ctx context.Context, num string, entries []ChecklistEntry, actor string) (*WorkOrder, error) {
-	wo, err := s.GetWorkOrder(ctx, num)
-	if err != nil {
-		return nil, err
-	}
+	return s.updateWorkOrder(ctx, num, func(wo *WorkOrder) (WorkOrderPatch, error) {
+		return checklistPatch(wo, entries, actor)
+	})
+}
+
+func checklistPatch(wo *WorkOrder, entries []ChecklistEntry, actor string) (WorkOrderPatch, error) {
+	num := wo.Num
 	if wo.Status == "completed" || wo.Status == "cancelled" {
-		return nil, fmt.Errorf("%w: work order %s is %s; its checklist is closed", ErrConflict, num, wo.Status)
+		return WorkOrderPatch{}, fmt.Errorf("%w: work order %s is %s; its checklist is closed", ErrConflict, num, wo.Status)
 	}
 	steps := checklistSteps(wo.Attrs)
 	if len(steps) == 0 {
-		return nil, fmt.Errorf("%w: work order %s has no checklist", ErrBadInput, num)
+		return WorkOrderPatch{}, fmt.Errorf("%w: work order %s has no checklist", ErrBadInput, num)
 	}
 	results := checklistResultsOf(wo.Attrs)
 	now := time.Now().UTC().Format(time.RFC3339)
 	for _, e := range entries {
 		if e.Index < 0 || e.Index >= len(steps) {
-			return nil, fmt.Errorf("%w: step %d does not exist (the checklist has %d)", ErrBadInput, e.Index+1, len(steps))
+			return WorkOrderPatch{}, fmt.Errorf("%w: step %d does not exist (the checklist has %d)", ErrBadInput, e.Index+1, len(steps))
 		}
 		result := strings.ToLower(strings.TrimSpace(e.Result))
 		if !slices.Contains(ChecklistResults, result) {
-			return nil, fmt.Errorf("%w: a step is marked pass, fail or na", ErrBadInput)
+			return WorkOrderPatch{}, fmt.Errorf("%w: a step is marked pass, fail or na", ErrBadInput)
 		}
 		if result == "fail" && strings.TrimSpace(e.Note) == "" {
-			return nil, fmt.Errorf("%w: step %d failed — say what was found", ErrBadInput, e.Index+1)
+			return WorkOrderPatch{}, fmt.Errorf("%w: step %d failed — say what was found", ErrBadInput, e.Index+1)
 		}
 		// Acceptance limits (installation.go): a reading outside them is not
 		// a pass, and a commissioning test is passed on a measurement.
 		if err := checkAcceptance(wo, e, result); err != nil {
-			return nil, err
+			return WorkOrderPatch{}, err
 		}
 		entry := map[string]any{
 			"index":  e.Index,
@@ -466,7 +474,7 @@ func (s *Store) RecordChecklist(ctx context.Context, num string, entries []Check
 			patch["handover"] = handover
 		}
 	}
-	return s.PatchWorkOrder(ctx, num, WorkOrderPatch{Attrs: patch})
+	return WorkOrderPatch{Attrs: patch}, nil
 }
 
 // PaperSignature is a signature on a printed sheet that someone else is
@@ -558,7 +566,18 @@ func (s *Store) SignoffVia(ctx context.Context, num, role, actor string, gate Si
 	}
 	write := func(ctx context.Context) error {
 		var err error
-		item, err = s.PatchWorkOrder(ctx, num, WorkOrderPatch{Attrs: map[string]any{"signoff": signoff}})
+		item, err = s.updateWorkOrder(ctx, num, func(now *WorkOrder) (WorkOrderPatch, error) {
+			if now.Status != wo.Status {
+				return WorkOrderPatch{}, fmt.Errorf("%w: work order %s is now %s", ErrConflict, num, strings.ReplaceAll(now.Status, "_", " "))
+			}
+			// Only this role's signature, so one written meanwhile is kept.
+			all, _ := now.Attrs["signoff"].(map[string]any)
+			if all == nil {
+				all = map[string]any{}
+			}
+			all[role] = signoff[role]
+			return WorkOrderPatch{Attrs: map[string]any{"signoff": all}}, nil
+		})
 		return err
 	}
 	if gate == nil {
@@ -641,7 +660,9 @@ func (s *Store) SetFailure(ctx context.Context, num string, in FailureInput, act
 	if note != "" {
 		failure["note"] = note
 	}
-	return s.PatchWorkOrder(ctx, num, WorkOrderPatch{Attrs: map[string]any{"failure": failure}})
+	return s.updateWorkOrder(ctx, num, func(*WorkOrder) (WorkOrderPatch, error) {
+		return WorkOrderPatch{Attrs: map[string]any{"failure": failure}}, nil
+	})
 }
 
 type FailureCount struct {
@@ -804,7 +825,12 @@ func (s *Store) ApplyApprovalDecision(ctx context.Context, wo *WorkOrder, approv
 		cancelled := "cancelled"
 		patch.Status = &cancelled
 	}
-	return s.PatchWorkOrder(ctx, wo.Num, patch)
+	return s.updateWorkOrder(ctx, wo.Num, func(now *WorkOrder) (WorkOrderPatch, error) {
+		if approvalState(now.Attrs) != "pending" {
+			return WorkOrderPatch{}, fmt.Errorf("%w: work order %s is not waiting for approval", ErrConflict, now.Num)
+		}
+		return patch, nil
+	})
 }
 
 // CheckStart refuses to start work that is still waiting for approval.
@@ -964,9 +990,13 @@ func (s *Store) MeterStatusFor(ctx context.Context, sch PMSchedule, tpl PMTempla
 	}
 	st.CurrentHours = &cur.Value
 	st.ReadAt = &cur.RecordedAt
+	from := sch.LastDoneAt
+	if sch.SkippedAt != nil && (from == nil || sch.SkippedAt.After(*from)) {
+		from = sch.SkippedAt
+	}
 	var base *TelemetryPoint
-	if sch.LastDoneAt != nil {
-		base, err = s.latestMeter(ctx, sch.AssetTag, sch.LastDoneAt)
+	if from != nil {
+		base, err = s.latestMeter(ctx, sch.AssetTag, from)
 		if err != nil {
 			return st, err
 		}
@@ -976,7 +1006,7 @@ func (s *Store) MeterStatusFor(ctx context.Context, sch PMSchedule, tpl PMTempla
 		err := s.pool.QueryRow(ctx, `
 			SELECT asset_tag, metric, COALESCE(value_normalised, value), unit, recorded_at FROM mes_telemetry_timeseries
 			WHERE asset_tag = $1 AND metric = $2 AND ($3::timestamptz IS NULL OR recorded_at >= $3)
-			ORDER BY recorded_at ASC, id ASC LIMIT 1`, sch.AssetTag, MeterMetric, sch.LastDoneAt).Scan(
+			ORDER BY recorded_at ASC, id ASC LIMIT 1`, sch.AssetTag, MeterMetric, from).Scan(
 			&p.AssetTag, &p.Metric, &p.Value, &p.Unit, &p.RecordedAt)
 		if err == nil {
 			base = &p
