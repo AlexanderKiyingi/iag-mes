@@ -24,7 +24,7 @@ import (
 var errUnchanged = errors.New("unchanged")
 
 // DecisionAttrs are written only by the routes that check who may write them.
-var DecisionAttrs = []string{"approval", "signoff", "handover", "failure", "checklist_results", "service_skipped"}
+var DecisionAttrs = []string{"approval", "signoff", "handover", "failure", "checklist_results", "service_skipped", "received", "sent_back"}
 
 // CheckDecisionAttrs refuses an edit that changes a decision. Sending the
 // stored value back unchanged is allowed.
@@ -98,6 +98,7 @@ func (s *Store) updateWorkOrder(ctx context.Context, num string, build func(*Wor
 		wo.Attrs["checklist"] = patch.Checklist
 	}
 	estimateBefore := estimatedCostOf(wo.Attrs)
+	teamBefore := teamIDOf(wo.Attrs)
 	for k, v := range patch.Attrs {
 		wo.Attrs[k] = v
 	}
@@ -166,8 +167,12 @@ func (s *Store) updateWorkOrder(ctx context.Context, num string, build func(*Wor
 		return nil, err
 	}
 
-	if wo.Assignee != nil && *wo.Assignee != "" && !strings.EqualFold(*wo.Assignee, priorAssignee) {
+	if wo.Assignee != nil && *wo.Assignee != "" && !strings.EqualFold(*wo.Assignee, priorAssignee) &&
+		!strings.EqualFold(*wo.Assignee, patch.EditedBy) { // nobody needs telling what they just did
 		s.NotifyAssigned(ctx, wo)
+	}
+	if teamIDOf(wo.Attrs) != teamBefore {
+		s.NotifyTeam(ctx, wo)
 	}
 	if completing {
 		// A job raised from a fault report closes the report and its stop.

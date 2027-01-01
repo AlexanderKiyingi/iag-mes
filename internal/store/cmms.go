@@ -173,6 +173,7 @@ func (s *Store) CreateWorkOrder(ctx context.Context, wo WorkOrder) (*WorkOrder, 
 	}
 	wo.Attrs = scanAttrs(attrs)
 	s.NotifyAssigned(ctx, &wo)
+	s.NotifyTeam(ctx, &wo)
 	return &wo, nil
 }
 

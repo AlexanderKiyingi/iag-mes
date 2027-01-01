@@ -47,6 +47,10 @@ func (a *API) PatchWorkOrder(c *gin.Context) {
 		patch.Status = &status
 	}
 	patch.EditedBy = appmw.ActorName(c)
+	if err := a.Store.ResolveTeam(c.Request.Context(), patch.Attrs); err != nil {
+		writeStoreError(c, err)
+		return
+	}
 	item, err := a.Store.PatchWorkOrder(c.Request.Context(), c.Param("num"), patch)
 	if err != nil {
 		writeStoreError(c, err)

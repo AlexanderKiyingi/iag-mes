@@ -66,6 +66,8 @@ The API server also runs **in-process**: Kafka consumer (SCM/QC/warehouse events
 | Production | `POST /api/v1/production-runs`, `POST .../:id/advance`, `POST .../:id/complete` |
 | Legacy traceability | `POST /api/v1/production-orders` |
 | CMMS | `GET/POST/PATCH /api/v1/work-orders`, `POST .../:num/start`, `POST .../:num/complete` |
+| Job cards | `POST .../work-orders/:num/receive`, `PUT .../:num/job-card`, `POST .../:num/job-card/send` (closes the work order), `POST .../:num/job-card/send-back` |
+| Teams | `GET/POST /api/v1/teams`, `PATCH /api/v1/teams/:id` |
 | Preventive maintenance | `GET/POST /api/v1/pm-templates`, `GET/POST /api/v1/pm-schedules` |
 | Reliability / reports | `GET /api/v1/reliability/summary`, `GET /api/v1/shift-analysis`, `GET /api/v1/reports/library` |
 | Quality (read-model) | `GET /api/v1/quality/summary` |
