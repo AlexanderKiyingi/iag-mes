@@ -14,7 +14,9 @@ import (
 
 	"iag-mes/backend/internal/config"
 	"iag-mes/backend/internal/db"
+	"iag-mes/backend/internal/events"
 	"iag-mes/backend/internal/migrate"
+	"iag-mes/backend/internal/outbox"
 	"iag-mes/backend/internal/store"
 )
 
@@ -33,6 +35,19 @@ func TestLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := store.New(pool)
+	bus := events.New(events.Config{Brokers: []string{"127.0.0.1:1"}, Enabled: true, ProductionTopic: "p", OperationsTopic: "o"})
+	bus.SetOutbox(outbox.NewStore(pool))
+	st.SetEventBus(bus)
+	// The line production was last told a machine is on, and how often.
+	told := func(tag string) (line string, times int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `
+			SELECT COALESCE((array_agg(payload->'data'->>'line_code' ORDER BY id DESC))[1], '?'), count(*)
+			FROM mes_event_outbox WHERE event_type = 'mes.asset.updated' AND payload->'data'->>'tag' = $1`, tag).Scan(&line, &times); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	sfx := uuid.NewString()[:6]
 	park, other := "ln-"+sfx, "lo-"+sfx
 	floor := map[string]uuid.UUID{}
@@ -129,6 +144,18 @@ func TestLines(t *testing.T) {
 		t.Fatalf("machine not taken off: %+v", prod.Steps[0])
 	}
 	call(save, prod.Code, in, 409, "somebody else")
+	if l, _ := told(rst2); l != "" {
+		t.Fatalf("taken off the line, production still has it on %q", l)
+	}
+	if l, n := told(rst1); l != prod.Code || n != 1 {
+		t.Fatalf("stayed on the line: told %q, %d times", l, n)
+	}
+	if err := st.PublishLineMachines(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if l, n := told(grd); l != prod.Code || n != 2 {
+		t.Fatalf("catch-up: told %q, %d times", l, n)
+	}
 
 	// The register keeps lines whole.
 	if _, err := st.RequestMachineRemoval(ctx, rst1, "Sold", store.Person{Name: "A", ID: "a"}); err == nil || !strings.Contains(err.Error(), "Roast and grind") {
@@ -159,6 +186,9 @@ func TestLines(t *testing.T) {
 
 	call((*API).DeleteLine, ground.Code, nil, 409, "feeds this line")
 	call((*API).DeleteLine, prod.Code, nil, 204, "")
+	if l, _ := told(grd); l != "" {
+		t.Fatalf("line deleted, production still has its machine on %q", l)
+	}
 	call((*API).DeleteLine, ground.Code, nil, 204, "")
 	call((*API).GetLine, ground.Code, nil, 404, "")
 	call((*API).DeleteLine, ground.Code, nil, 404, "")
