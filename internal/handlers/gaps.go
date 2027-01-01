@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	appmw "iag-mes/backend/internal/middleware"
 	"iag-mes/backend/internal/store"
 )
 
@@ -45,10 +46,14 @@ func (a *API) PatchWorkOrder(c *gin.Context) {
 		}
 		patch.Status = &status
 	}
+	patch.EditedBy = appmw.ActorName(c)
 	item, err := a.Store.PatchWorkOrder(c.Request.Context(), c.Param("num"), patch)
 	if err != nil {
 		writeStoreError(c, err)
 		return
+	}
+	if item.ApprovalRequested {
+		a.askForApproval(c.Request.Context(), item, store.ApprovalRequester(item), "Estimate raised by "+patch.EditedBy)
 	}
 	c.JSON(http.StatusOK, item)
 }
@@ -108,8 +113,8 @@ func (a *API) ReliabilitySummary(c *gin.Context) {
 		writeStoreError(c, err)
 		return
 	}
-	pareto, _ := a.Store.DowntimePareto(c.Request.Context(), since, 15)
-	losses, _ := a.Store.SixBigLosses(c.Request.Context(), since)
+	pareto, _ := a.Store.DowntimePareto(c.Request.Context(), plant, since, 15)
+	losses, _ := a.Store.SixBigLosses(c.Request.Context(), plant, since)
 	c.JSON(http.StatusOK, gin.H{
 		"plant":           plant,
 		"since":           since,
@@ -120,7 +125,7 @@ func (a *API) ReliabilitySummary(c *gin.Context) {
 }
 
 func (a *API) ShiftAnalysis(c *gin.Context) {
-	plant := c.DefaultQuery("plant", "kampala")
+	plant := strings.TrimSpace(c.Query("plant")) // none means every factory
 	since := querySince(c, 14)
 	items, err := a.Store.ShiftAnalysis(c.Request.Context(), plant, since)
 	if err != nil {
@@ -131,7 +136,7 @@ func (a *API) ShiftAnalysis(c *gin.Context) {
 }
 
 func (a *API) DailyProductionReport(c *gin.Context) {
-	plant := c.DefaultQuery("plant", "kampala")
+	plant := strings.TrimSpace(c.Query("plant")) // none means every factory
 	day := time.Now().UTC()
 	if v := c.Query("date"); v != "" {
 		if t, err := time.Parse("2006-01-02", v); err == nil {

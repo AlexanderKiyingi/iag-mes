@@ -27,6 +27,8 @@ type WorkOrder struct {
 	Attrs       map[string]any `json:"attrs"`
 	CreatedAt   time.Time      `json:"created_at"`
 	UpdatedAt   time.Time      `json:"updated_at"`
+	// ApprovalRequested says this change is what sent the job for approval.
+	ApprovalRequested bool `json:"-"`
 }
 
 type DowntimeEvent struct {

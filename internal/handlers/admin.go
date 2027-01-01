@@ -75,7 +75,7 @@ func (a *API) AdminConfig(c *gin.Context) {
 func (a *API) AdminRunJob(c *gin.Context) {
 	ctx := c.Request.Context()
 	job := strings.ToLower(strings.TrimSpace(c.Param("job")))
-	plant := c.DefaultQuery("plant", "kampala")
+	plant := strings.TrimSpace(c.Query("plant")) // none means every factory
 
 	var (
 		result any

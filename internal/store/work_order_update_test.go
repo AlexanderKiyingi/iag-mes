@@ -294,3 +294,76 @@ func TestCancelledJobHandsItsFaultBack(t *testing.T) {
 		}
 	}
 }
+
+func TestRaisingTheEstimateAsksForApproval(t *testing.T) {
+	st, ctx := phase2Store(t)
+	plant, tag := machine(t, st, ctx)
+	edit := func(num string, estimate any, status string) (*WorkOrder, error) {
+		p := WorkOrderPatch{Attrs: map[string]any{"estimatedCost": estimate}, EditedBy: "Planner"}
+		if status != "" {
+			p.Status = &status
+		}
+		return st.PatchWorkOrder(ctx, num, p)
+	}
+	old := newJob(t, st, ctx, tag, map[string]any{"estimatedCost": "900"})
+	if _, err := st.pool.Exec(ctx, `UPDATE mes_plants SET attrs = attrs || '{"approval_threshold": 500}' WHERE code = $1`, plant); err != nil {
+		t.Fatal(err)
+	}
+	// Saved again unchanged, from before the factory had a threshold.
+	if wo, err := edit(old, "900", ""); err != nil || approvalState(wo.Attrs) != "" {
+		t.Fatalf("unchanged estimate: %v %v", wo, err)
+	}
+
+	num := newJob(t, st, ctx, tag, map[string]any{"estimatedCost": "100", "raised_by": "Raiser"})
+	setStatus(t, st, ctx, num, "in_progress")
+	if wo, err := edit(num, "400", ""); err != nil || wo.ApprovalRequested || wo.Status != "in_progress" {
+		t.Fatalf("below the threshold: %+v %v", wo, err)
+	}
+	if _, err := edit(num, "800", "completed"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("raised while completing: %v", err)
+	}
+	wo, err := edit(num, "800", "")
+	if err != nil || !wo.ApprovalRequested || wo.Status != "open" || approvalState(wo.Attrs) != "pending" {
+		t.Fatalf("over the threshold: %+v %v", wo, err)
+	}
+	for _, who := range []string{"Raiser", "Planner"} {
+		if _, err := st.DecideApproval(ctx, num, true, "", who); !errors.Is(err, ErrConflict) {
+			t.Fatalf("%s approved it: %v", who, err)
+		}
+	}
+	// Raised again while waiting: a decision made on the old figure is refused.
+	if again, err := edit(num, "900", ""); err != nil || again.ApprovalRequested {
+		t.Fatalf("raised while waiting: %+v %v", again, err)
+	}
+	if _, err := st.ApplyApprovalDecision(ctx, wo, true, "", "Boss"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("approved a stale estimate: %v", err)
+	}
+	if _, err := st.DecideApproval(ctx, num, true, "", "Boss"); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		estimate string
+		state    string
+	}{{"300", "approved"}, {"900", "approved"}, {"901", "pending"}} {
+		wo, err := edit(num, step.estimate, "")
+		if err != nil || approvalState(wo.Attrs) != step.state {
+			t.Fatalf("approved 900, now %s: %v %v", step.estimate, wo.Attrs["approval"], err)
+		}
+	}
+}
+
+func TestDueDateIsCleared(t *testing.T) {
+	st, ctx := phase2Store(t)
+	_, tag := machine(t, st, ctx)
+	num := newJob(t, st, ctx, tag, nil)
+	due := time.Now().UTC()
+	for _, c := range []struct {
+		patch WorkOrderPatch
+		set   bool
+	}{{WorkOrderPatch{DueAt: &due}, true}, {WorkOrderPatch{}, true}, {WorkOrderPatch{ClearDueAt: true}, false}} {
+		wo, err := st.PatchWorkOrder(ctx, num, c.patch)
+		if err != nil || (wo.DueAt != nil) != c.set {
+			t.Fatalf("%+v: due %v, %v", c.patch, wo.DueAt, err)
+		}
+	}
+}

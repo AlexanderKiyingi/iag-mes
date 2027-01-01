@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -111,15 +112,21 @@ func (a *API) CreateWorkOrder(c *gin.Context) {
 	}
 	a.Store.MarkInstallationStarted(c.Request.Context(), item)
 	if appr, _ := item.Attrs["approval"].(map[string]any); appr != nil && appr["state"] == "pending" {
-		a.startApprovalWalk(c.Request.Context(), item, actor)
-		a.Store.Notify(c.Request.Context(), store.Notice{
-			Audience: store.AudienceApprovals,
-			Title:    item.Num + " needs approval",
-			Message:  fmt.Sprintf("%s on %s, estimated at %v (threshold %v). Raised by %s.", item.Title, item.AssetTag, appr["estimate"], appr["threshold"], actor),
-			Key:      item.AssetTag,
-		})
+		a.askForApproval(c.Request.Context(), item, actor, "Raised by "+actor)
 	}
 	c.JSON(http.StatusCreated, item)
+}
+
+// askForApproval opens the approval walk and tells the approvers.
+func (a *API) askForApproval(ctx context.Context, wo *store.WorkOrder, requester, why string) {
+	a.startApprovalWalk(ctx, wo, requester)
+	appr, _ := wo.Attrs["approval"].(map[string]any)
+	a.Store.Notify(ctx, store.Notice{
+		Audience: store.AudienceApprovals,
+		Title:    wo.Num + " needs approval",
+		Message:  fmt.Sprintf("%s on %s, estimated at %v (threshold %v). %s.", wo.Title, wo.AssetTag, appr["estimate"], appr["threshold"], why),
+		Key:      wo.AssetTag,
+	})
 }
 
 func (a *API) CompleteWorkOrder(c *gin.Context) {
