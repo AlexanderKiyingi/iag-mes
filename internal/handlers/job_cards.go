@@ -100,3 +100,20 @@ func (a *API) SaveTeam(c *gin.Context) {
 	item, err := a.Store.SaveTeam(c.Request.Context(), id, body, appmw.ActorName(c))
 	answer(c, item, err)
 }
+
+// ListRequestReasons handles GET /request-reasons.
+func (a *API) ListRequestReasons(c *gin.Context) {
+	items, err := a.Store.ListRequestReasons(c.Request.Context())
+	answer(c, gin.H{"items": items}, err)
+}
+
+// SaveRequestReason handles POST /request-reasons and PATCH /request-reasons/:code.
+func (a *API) SaveRequestReason(c *gin.Context) {
+	var body store.RequestReasonInput
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	item, err := a.Store.SaveRequestReason(c.Request.Context(), c.Param("code"), body, appmw.ActorName(c))
+	answer(c, item, err)
+}

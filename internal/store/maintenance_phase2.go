@@ -42,8 +42,20 @@ type FaultReportInput struct {
 	Description    string `json:"description"`
 	MachineStopped bool   `json:"machine_stopped"`
 	// Severity is crit/warn/info. A stopped machine is always crit.
-	Severity    string `json:"severity"`
+	Severity string `json:"severity"`
+	// ReasonCode is one of GET /request-reasons. Optional: sensor rules have none.
+	ReasonCode  string `json:"reason_code"`
 	Attachments []any  `json:"attachments,omitempty"`
+	// What else the work request form asks. Each may be left out.
+	Category string `json:"category"`
+	// ReportedBy is who saw it, when someone else types it in.
+	ReportedBy string `json:"reported_by"`
+	// HappenedAt is when it started; left out, now.
+	HappenedAt *time.Time `json:"happened_at"`
+	// MinutesLost is a stop already over: it is recorded as one of that length.
+	// With MachineStopped it is ignored, because the stop is still being counted.
+	MinutesLost    float64 `json:"minutes_lost"`
+	MaterialLostKg float64 `json:"material_lost_kg"`
 }
 
 type FaultReportConvert struct {
@@ -88,6 +100,14 @@ func (s *Store) createFaultReport(ctx context.Context, in FaultReportInput, repo
 	if !slices.Contains([]string{"crit", "warn", "info"}, severity) {
 		return nil, fmt.Errorf("%w: severity must be crit, warn or info", ErrBadInput)
 	}
+	stop, err := faultStop(in, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	enteredBy := reportedBy
+	if seen := strings.TrimSpace(in.ReportedBy); seen != "" {
+		reportedBy = seen
+	}
 	attrs := map[string]any{
 		"kind":            FaultReportKind,
 		"asset_tag":       tag,
@@ -98,6 +118,28 @@ func (s *Store) createFaultReport(ctx context.Context, in FaultReportInput, repo
 	}
 	if len(in.Attachments) > 0 {
 		attrs["attachments"] = in.Attachments
+	}
+	if reportedBy != enteredBy {
+		attrs["entered_by"] = enteredBy
+	}
+	if c := strings.TrimSpace(in.Category); c != "" {
+		attrs["category"] = c
+	}
+	if in.HappenedAt != nil {
+		attrs["happened_at"] = in.HappenedAt.UTC().Format(time.RFC3339)
+	}
+	if in.MaterialLostKg > 0 {
+		attrs["material_lost_kg"] = in.MaterialLostKg
+	}
+	if stop != nil && stop.EndedAt != nil {
+		attrs["minutes_lost"] = in.MinutesLost
+	}
+	if strings.TrimSpace(in.ReasonCode) != "" {
+		why, err := s.requestReason(ctx, in.ReasonCode)
+		if err != nil {
+			return nil, err
+		}
+		attrs["reason_code"], attrs["reason"] = why.Code, why.Label
 	}
 	for k, v := range extra {
 		attrs[k] = v
@@ -117,13 +159,11 @@ func (s *Store) createFaultReport(ctx context.Context, in FaultReportInput, repo
 	if err != nil {
 		return nil, err
 	}
-	if in.MachineStopped {
-		d, err := s.CreateDowntimeEvent(ctx, DowntimeEvent{
-			AssetTag: tag,
-			Category: "breakdown",
-			Reason:   title,
-			Attrs:    map[string]any{"fault_report_id": alert.ID.String(), "reported_by": reportedBy},
-		})
+	if stop != nil {
+		stop.AssetTag, stop.Reason = tag, title
+		stop.OperatorRef = &reportedBy
+		stop.Attrs = map[string]any{"fault_report_id": alert.ID.String(), "reported_by": reportedBy}
+		d, err := s.CreateDowntimeEvent(ctx, *stop)
 		if err != nil {
 			return nil, fmt.Errorf("fault reported, but the downtime could not be opened: %w", err)
 		}
@@ -147,6 +187,44 @@ func (s *Store) createFaultReport(ctx context.Context, in FaultReportInput, repo
 		s.Notify(ctx, notice)
 	}
 	return alert, nil
+}
+
+// faultStop is the stoppage a report describes: one still running, one already
+// over, or nil when the machine never stopped.
+func faultStop(in FaultReportInput, now time.Time) (*DowntimeEvent, error) {
+	if in.MinutesLost < 0 || in.MaterialLostKg < 0 {
+		return nil, fmt.Errorf("%w: minutes lost and material lost cannot be below zero", ErrBadInput)
+	}
+	// A little room, for clocks that disagree.
+	late := now.Add(5 * time.Minute)
+	if in.HappenedAt != nil && in.HappenedAt.After(late) {
+		return nil, fmt.Errorf("%w: the date and time it happened are still to come", ErrBadInput)
+	}
+	if !in.MachineStopped && in.MinutesLost == 0 {
+		return nil, nil
+	}
+	d := DowntimeEvent{Category: strings.TrimSpace(in.Category)}
+	if d.Category == "" {
+		d.Category = "breakdown"
+	}
+	if in.MaterialLostKg > 0 {
+		d.KgLost = &in.MaterialLostKg
+	}
+	length := time.Duration(in.MinutesLost * float64(time.Minute))
+	switch {
+	case in.HappenedAt != nil:
+		d.StartedAt = *in.HappenedAt
+	case !in.MachineStopped:
+		d.StartedAt = now.Add(-length)
+	}
+	if !in.MachineStopped {
+		end := d.StartedAt.Add(length)
+		if end.After(late) {
+			return nil, fmt.Errorf("%w: the minutes lost run past now. Check the start time, or say the machine is still stopped", ErrBadInput)
+		}
+		d.EndedAt = &end
+	}
+	return &d, nil
 }
 
 func (s *Store) ListFaultReports(ctx context.Context, status string, limit int) ([]Alert, error) {
@@ -257,6 +335,17 @@ func (s *Store) ConvertFaultReport(ctx context.Context, id uuid.UUID, in FaultRe
 	if tag == "" {
 		tag = report.Source
 	}
+	woAttrs := map[string]any{
+		"fault_report_id": report.ID.String(),
+		"description":     report.Attrs["description"],
+		"reported_by":     report.Attrs["reported_by"],
+		"raised_by":       actor,
+		"team_id":         team["team_id"],
+		"team":            team["team"],
+	}
+	if code, ok := report.Attrs["reason_code"]; ok {
+		woAttrs["reason_code"], woAttrs["reason"] = code, report.Attrs["reason"]
+	}
 	wo, err := s.CreateWorkOrder(ctx, WorkOrder{
 		Num:      num,
 		Title:    title,
@@ -266,14 +355,7 @@ func (s *Store) ConvertFaultReport(ctx context.Context, id uuid.UUID, in FaultRe
 		Status:   "open",
 		Assignee: in.Assignee,
 		DueAt:    in.DueAt,
-		Attrs: map[string]any{
-			"fault_report_id": report.ID.String(),
-			"description":     report.Attrs["description"],
-			"reported_by":     report.Attrs["reported_by"],
-			"raised_by":       actor,
-			"team_id":         team["team_id"],
-			"team":            team["team"],
-		},
+		Attrs:    woAttrs,
 	})
 	if err != nil {
 		return nil, nil, err

@@ -169,6 +169,11 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		// production user given mes.report_fault, can report one.
 		v1.GET("/fault-reports", appmw.RequireAnyPermission("mes.view_alert", "mes.view_work_order", "mes.report_fault"), api.ListFaultReports)
 		v1.POST("/fault-reports", appmw.RequireAnyPermission("mes.report_fault", "mes.add_work_order", "mes.ack_alert"), api.CreateFaultReport)
+		// Why a request is raised: read by everyone who reports, changed by
+		// the supervisors who set up the teams.
+		v1.GET("/request-reasons", appmw.RequireAnyPermission("mes.report_fault", "mes.add_work_order", "mes.ack_alert", "mes.view_work_order"), api.ListRequestReasons)
+		v1.POST("/request-reasons", appmw.RequirePermission("mes.approve_work_order"), api.SaveRequestReason)
+		v1.PATCH("/request-reasons/:code", appmw.RequirePermission("mes.approve_work_order"), api.SaveRequestReason)
 		v1.POST("/fault-reports/:id/convert", appmw.RequirePermission("mes.add_work_order"), api.ConvertFaultReport)
 		v1.POST("/fault-reports/:id/reject", appmw.RequirePermission("mes.ack_alert"), api.RejectFaultReport)
 		// Only for a report raised by mistake: new or seen, no work order, no live stoppage.
