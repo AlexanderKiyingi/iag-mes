@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -64,7 +65,20 @@ type FaultReportConvert struct {
 	Assignee *string    `json:"assignee"`
 	TeamID   string     `json:"team_id"`
 	DueAt    *time.Time `json:"due_at"`
+	// WOType is the kind of work (RepairWorkTypes); left out, a breakdown.
+	WOType string `json:"wo_type"`
+	// Attrs are the job's own details, named as on POST /work-orders:
+	// description, plannedStart, estimatedHours, estimatedCost, partsRequired,
+	// checklist, safety, attachments.
+	Attrs map[string]any `json:"attrs"`
+	// WorkOrder adds the report to a job already open on the same machine
+	// instead of raising another. Everything else is then ignored.
+	WorkOrder string `json:"work_order"`
 }
+
+// RepairWorkTypes are the kinds of work a report can become. Installing and
+// commissioning a machine are raised as work orders of their own.
+var RepairWorkTypes = []string{"breakdown", "corrective", "inspection", "preventive", "overhaul"}
 
 // CreateFaultReport records what someone on the floor saw. When the machine
 // has stopped it also opens a downtime event, so the stop is counted from the
@@ -255,7 +269,48 @@ func (s *Store) ListFaultReports(ctx context.Context, status string, limit int) 
 		a.Attrs = scanAttrs(attrs)
 		out = append(out, a)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return out, s.withJobs(ctx, out)
+}
+
+// withJobs puts the job on each report that has one (attrs.job), so whoever
+// reported a problem can see who has it and when it is due without being
+// allowed to read work orders.
+func (s *Store) withJobs(ctx context.Context, reports []Alert) error {
+	nums := []string{}
+	for _, r := range reports {
+		if num, _ := r.Attrs["work_order"].(string); num != "" {
+			nums = append(nums, num)
+		}
+	}
+	if len(nums) == 0 {
+		return nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT num, status, COALESCE(assignee, ''), due_at, COALESCE(attrs->>'team', ''), COALESCE(attrs->'approval'->>'state', '')
+		FROM mes_work_orders WHERE num = ANY($1)`, nums)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	jobs := map[string]map[string]any{}
+	for rows.Next() {
+		var num, status, assignee, team, approval string
+		var due *time.Time
+		if err := rows.Scan(&num, &status, &assignee, &due, &team, &approval); err != nil {
+			return err
+		}
+		jobs[num] = map[string]any{"status": status, "assignee": assignee, "team": team, "due_at": due, "approval": approval}
+	}
+	for _, r := range reports {
+		if num, _ := r.Attrs["work_order"].(string); jobs[num] != nil {
+			r.Attrs["job"] = jobs[num]
+		}
+	}
+	return rows.Err()
 }
 
 func (s *Store) getFaultReport(ctx context.Context, id uuid.UUID) (*Alert, error) {
@@ -295,9 +350,10 @@ func (s *Store) mergeAlertAttrs(ctx context.Context, id uuid.UUID, patch map[str
 	return &a, nil
 }
 
-// ConvertFaultReport turns a report into a breakdown work order. The report
-// moves to "investigating" and points at the order; completing the order
-// resolves it (see completeFaultReport).
+// ConvertFaultReport turns a report into a work order, or adds it to one
+// already open. The report moves to "investigating" and points at the order;
+// completing the order resolves it (see completeFaultReport). Work at or above
+// the factory's cost limit waits for approval, as any other work order does.
 func (s *Store) ConvertFaultReport(ctx context.Context, id uuid.UUID, in FaultReportConvert, actor string) (*WorkOrder, *Alert, error) {
 	report, err := s.getFaultReport(ctx, id)
 	if err != nil {
@@ -308,6 +364,26 @@ func (s *Store) ConvertFaultReport(ctx context.Context, id uuid.UUID, in FaultRe
 			return nil, nil, fmt.Errorf("%w: this report is already work order %s", ErrConflict, wo)
 		}
 		return nil, nil, fmt.Errorf("%w: this report is %s and cannot become a work order", ErrConflict, report.Status)
+	}
+	tag, _ := report.Attrs["asset_tag"].(string)
+	if tag == "" {
+		tag = report.Source
+	}
+	if num := strings.TrimSpace(in.WorkOrder); num != "" {
+		return s.joinWorkOrder(ctx, report, num, tag, actor)
+	}
+	woType, ok := Canonical(RepairWorkTypes, in.WOType)
+	if !ok {
+		return nil, nil, fmt.Errorf("%w: the kind of work must be one of: %s", ErrBadInput, Allowed(RepairWorkTypes))
+	}
+	if woType == "" {
+		woType = "breakdown"
+	}
+	if err := CheckDecisionAttrs(nil, in.Attrs); err != nil {
+		return nil, nil, err
+	}
+	if cost := numberAttr(in.Attrs["estimatedCost"]); cost != nil && *cost < 0 {
+		return nil, nil, fmt.Errorf("%w: the expected cost cannot be below zero", ErrBadInput)
 	}
 	priority := strings.ToLower(strings.TrimSpace(in.Priority))
 	if priority == "" {
@@ -331,51 +407,114 @@ func (s *Store) ConvertFaultReport(ctx context.Context, id uuid.UUID, in FaultRe
 	if err != nil {
 		return nil, nil, err
 	}
-	tag, _ := report.Attrs["asset_tag"].(string)
-	if tag == "" {
-		tag = report.Source
+	woAttrs := map[string]any{"description": report.Attrs["description"]}
+	for k, v := range in.Attrs {
+		woAttrs[k] = v
 	}
-	woAttrs := map[string]any{
-		"fault_report_id": report.ID.String(),
-		"description":     report.Attrs["description"],
-		"reported_by":     report.Attrs["reported_by"],
-		"raised_by":       actor,
-		"team_id":         team["team_id"],
-		"team":            team["team"],
+	// What was reported, and who decided, are not the form's to say.
+	woAttrs["fault_report_id"] = report.ID.String()
+	woAttrs["reported_by"] = report.Attrs["reported_by"]
+	woAttrs["raised_by"] = actor
+	woAttrs["team_id"], woAttrs["team"] = team["team_id"], team["team"]
+	if files := joinFiles(report.Attrs["attachments"], in.Attrs["attachments"]); len(files) > 0 {
+		woAttrs["attachments"] = files
 	}
 	if code, ok := report.Attrs["reason_code"]; ok {
 		woAttrs["reason_code"], woAttrs["reason"] = code, report.Attrs["reason"]
 	}
-	wo, err := s.CreateWorkOrder(ctx, WorkOrder{
+	job := WorkOrder{
 		Num:      num,
 		Title:    title,
 		AssetTag: tag,
-		WOType:   "breakdown",
+		WOType:   woType,
 		Priority: priority,
 		Status:   "open",
 		Assignee: in.Assignee,
 		DueAt:    in.DueAt,
 		Attrs:    woAttrs,
-	})
+	}
+	s.ApplyApprovalRule(ctx, &job, actor)
+	wo, err := s.CreateWorkOrder(ctx, job)
 	if err != nil {
 		return nil, nil, err
 	}
-	now := time.Now().UTC()
+	a, err := giveToJob(ctx, s.pool, id, wo.Num, actor)
+	return wo, a, err
+}
+
+// giveToJob points a report still waiting for a decision at the job that
+// answers it.
+func giveToJob(ctx context.Context, q rowQuerier, id uuid.UUID, num, actor string) (*Alert, error) {
 	var a Alert
 	var attrs []byte
-	patch, _ := json.Marshal(map[string]any{"work_order": wo.Num, "triaged_by": actor})
-	err = s.pool.QueryRow(ctx, `
-		UPDATE mes_alerts SET status = 'investigating', acknowledged_at = COALESCE(acknowledged_at, $2),
-		       attrs = COALESCE(attrs, '{}'::jsonb) || $3::jsonb
-		WHERE id = $1
+	patch, _ := json.Marshal(map[string]any{"work_order": num, "triaged_by": actor})
+	err := q.QueryRow(ctx, `
+		UPDATE mes_alerts SET status = 'investigating', acknowledged_at = COALESCE(acknowledged_at, NOW()),
+		       attrs = COALESCE(attrs, '{}'::jsonb) || $2::jsonb
+		WHERE id = $1 AND status IN ('new', 'ack')
 		RETURNING id, rule_id, severity, source, message, status, acknowledged_at, resolved_at, occurred_at, attrs`,
-		id, now, patch).Scan(&a.ID, &a.RuleID, &a.Severity, &a.Source, &a.Message, &a.Status,
+		id, patch).Scan(&a.ID, &a.RuleID, &a.Severity, &a.Source, &a.Message, &a.Status,
 		&a.AcknowledgedAt, &a.ResolvedAt, &a.OccurredAt, &attrs)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("%w: someone else has just decided this report", ErrConflict)
+	}
 	if err != nil {
-		return wo, nil, err
+		return nil, err
 	}
 	a.Attrs = scanAttrs(attrs)
-	return wo, &a, nil
+	return &a, nil
+}
+
+// joinWorkOrder adds a report to a job already open on its machine, with its
+// photos. The job's own plan is left as it is.
+func (s *Store) joinWorkOrder(ctx context.Context, report *Alert, num, tag, actor string) (*WorkOrder, *Alert, error) {
+	wo, err := s.updateWorkOrder(ctx, num, func(wo *WorkOrder) (WorkOrderPatch, error) {
+		if finished(wo.Status) {
+			return WorkOrderPatch{}, fmt.Errorf("%w: work order %s is %s; raise a new one", ErrConflict, wo.Num, wo.Status)
+		}
+		if !strings.EqualFold(wo.AssetTag, tag) {
+			return WorkOrderPatch{}, fmt.Errorf("%w: work order %s is for %s, not %s", ErrBadInput, wo.Num, wo.AssetTag, tag)
+		}
+		files := joinFiles(wo.Attrs["attachments"], report.Attrs["attachments"])
+		if len(files) == 0 {
+			return WorkOrderPatch{}, errUnchanged
+		}
+		return WorkOrderPatch{Attrs: map[string]any{"attachments": files}, EditedBy: actor}, nil
+	})
+	if errors.Is(err, ErrNotFound) || errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, fmt.Errorf("%w: no work order %s", ErrBadInput, num)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	a, err := giveToJob(ctx, s.pool, report.ID, wo.Num, actor)
+	if err != nil {
+		return nil, nil, err
+	}
+	s.NotifyPerson(ctx, wo, text(wo.Attrs["raised_by"]), "Another problem added to "+wo.Num, report.Message+" on "+tag)
+	return wo, a, nil
+}
+
+// joinFiles is the two lists of files as one, each file once.
+func joinFiles(a, b any) []any {
+	first, _ := a.([]any)
+	second, _ := b.([]any)
+	out := []any{}
+	seen := map[string]bool{}
+	for _, f := range append(append([]any{}, first...), second...) {
+		raw, _ := json.Marshal(f)
+		key := string(raw)
+		if m, ok := f.(map[string]any); ok {
+			if id, _ := m["id"].(string); id != "" {
+				key = id
+			}
+		}
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // RejectFaultReport closes a report that needs no work, with the reason. Any
@@ -415,14 +554,33 @@ func (s *Store) RejectFaultReport(ctx context.Context, id uuid.UUID, reason, act
 	return &a, nil
 }
 
-// completeFaultReport runs after a work order raised from a report is
-// completed: the report is resolved and the stop it opened is ended.
+// completeFaultReport runs after a work order that answers reports is
+// completed: each is resolved and the stop it opened is ended.
 func (s *Store) completeFaultReport(ctx context.Context, wo *WorkOrder) {
+	ids := map[uuid.UUID]bool{}
 	raw, _ := wo.Attrs["fault_report_id"].(string)
-	id, err := uuid.Parse(raw)
-	if err != nil {
-		return
+	if id, err := uuid.Parse(raw); err == nil {
+		ids[id] = true
 	}
+	// Those added to the job after it was raised.
+	rows, err := s.pool.Query(ctx, `SELECT id FROM mes_alerts WHERE attrs->>'kind' = $1 AND attrs->>'work_order' = $2`, FaultReportKind, wo.Num)
+	if err != nil {
+		slog.Warn("fault reports on a finished job not read", "work_order", wo.Num, "err", err)
+	} else {
+		added, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		if err != nil {
+			slog.Warn("fault reports on a finished job not read", "work_order", wo.Num, "err", err)
+		}
+		for _, id := range added {
+			ids[id] = true
+		}
+	}
+	for id := range ids {
+		s.closeFaultReport(ctx, id, wo)
+	}
+}
+
+func (s *Store) closeFaultReport(ctx context.Context, id uuid.UUID, wo *WorkOrder) {
 	report, err := s.getFaultReport(ctx, id)
 	if err != nil {
 		return
