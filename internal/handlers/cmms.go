@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -151,6 +152,22 @@ func (a *API) ListDowntimeEvents(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error": "state must be one of: " + strings.Join(store.DowntimeStates, ", "),
 		})
+		return
+	}
+	// ?from=&to= (RFC 3339) is everything that stopped in that time.
+	if c.Query("from") != "" || c.Query("to") != "" {
+		from, err1 := time.Parse(time.RFC3339, c.Query("from"))
+		to, err2 := time.Parse(time.RFC3339, c.Query("to"))
+		if err1 != nil || err2 != nil || !to.After(from) || to.Sub(from) > 63*24*time.Hour {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "from and to must be times, at most two months apart"})
+			return
+		}
+		items, err := a.Store.ListDowntimeBetween(c.Request.Context(), from, to)
+		if err != nil {
+			writeStoreError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"items": items})
 		return
 	}
 	items, err := a.Store.ListDowntimeEvents(c.Request.Context(), c.Query("asset"), state, queryLimit(c), queryOffset(c))

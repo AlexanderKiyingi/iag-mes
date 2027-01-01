@@ -134,3 +134,14 @@ func contains(haystack, needle string) bool {
 		return false
 	})()
 }
+
+func TestListBetweenNeedsTwoTimes(t *testing.T) {
+	for _, q := range []string{"?from=2026-11-01T00:00:00Z", "?from=2026-11-01&to=2026-12-01", "?from=2026-12-01T00:00:00Z&to=2026-11-01T00:00:00Z", "?from=2026-01-01T00:00:00Z&to=2026-12-01T00:00:00Z"} {
+		if w, reached := getDowntime(t, q); reached || w.Code != http.StatusBadRequest {
+			t.Errorf("%s: reached the store %v, %d", q, reached, w.Code)
+		}
+	}
+	if _, reached := getDowntime(t, "?from=2026-11-01T00:00:00Z&to=2026-12-01T00:00:00Z"); !reached {
+		t.Error("a month was refused")
+	}
+}
