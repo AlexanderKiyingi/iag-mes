@@ -214,7 +214,7 @@ func (s *Store) DailyProductionSummary(ctx context.Context, plantCode string, da
 		  -- period_start is the plant's local midnight expressed in UTC; a
 		  -- 24 h window centred on UTC midnight contains exactly one of them
 		  -- for any plant within ±12 h of UTC.
-		  AND recorded_at >= $2 - INTERVAL '12 hours' AND recorded_at < $2 + INTERVAL '12 hours'`,
+		  AND recorded_at >= $2::timestamptz - INTERVAL '12 hours' AND recorded_at < $2::timestamptz + INTERVAL '12 hours'`,
 		plantCode, start)
 	if err != nil {
 		return nil, err
