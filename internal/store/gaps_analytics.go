@@ -52,7 +52,10 @@ func (s *Store) ReliabilityByPlant(ctx context.Context, plantCode string, since 
 			SELECT COUNT(*)::int,
 			       COALESCE(SUM(EXTRACT(EPOCH FROM (COALESCE(ended_at, NOW()) - started_at)) / 60.0), 0)
 			FROM mes_downtime_events
-			WHERE asset_tag = $1 AND started_at >= $2`,
+			WHERE asset_tag = $1 AND started_at >= $2
+			  -- A failure is a stop that happened and nobody planned.
+			  AND state IN ('open', 'closed')
+			  AND planned_start IS NULL AND category NOT ILIKE 'planned%'`,
 			a.Tag, since).Scan(&failureCount, &downtimeMin)
 		if err != nil {
 			return nil, err
@@ -92,7 +95,7 @@ func (s *Store) DowntimePareto(ctx context.Context, since time.Time, limit int) 
 		       COUNT(*)::int,
 		       COALESCE(SUM(EXTRACT(EPOCH FROM (COALESCE(ended_at, NOW()) - started_at)) / 60.0), 0) AS minutes
 		FROM mes_downtime_events
-		WHERE started_at >= $1
+		WHERE started_at >= $1 AND state IN ('open', 'closed')
 		GROUP BY category, COALESCE(NULLIF(reason,''), category)
 		ORDER BY minutes DESC
 		LIMIT $2`, since, limit)
@@ -135,7 +138,7 @@ func (s *Store) SixBigLosses(ctx context.Context, since time.Time) ([]SixBigLoss
 			END AS loss_bucket,
 			COALESCE(SUM(EXTRACT(EPOCH FROM (COALESCE(ended_at, NOW()) - started_at)) / 60.0), 0) AS minutes
 		FROM mes_downtime_events
-		WHERE started_at >= $1
+		WHERE started_at >= $1 AND state IN ('open', 'closed')
 		GROUP BY 1
 		ORDER BY minutes DESC`, since)
 	if err != nil {
@@ -215,7 +218,7 @@ func (s *Store) DailyProductionSummary(ctx context.Context, plantCode string, da
 		measures[code] = v
 	}
 	rows.Close()
-	downtime, _ := s.ListDowntimeEvents(ctx, "", "", 100)
+	downtime, _ := s.ListDowntimeEvents(ctx, "", "", 100, 0)
 	dtMin := 0.0
 	for _, d := range downtime {
 		if d.StartedAt.Before(start) || !d.StartedAt.Before(end) {

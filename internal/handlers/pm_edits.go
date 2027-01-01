@@ -54,8 +54,8 @@ func (a *API) PatchPMSchedule(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if patch.NextDueAt == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "next_due_at is required (RFC3339)"})
+	if patch.NextDueAt == nil && patch.Paused == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "send next_due_at (RFC3339) or paused"})
 		return
 	}
 	item, err := a.Store.PatchPMSchedule(c.Request.Context(), id, patch)

@@ -35,7 +35,7 @@ func (s *Store) DeleteFaultReport(ctx context.Context, id string) error {
 
 	var status, workOrder, downtime string
 	err = tx.QueryRow(ctx, `
-		SELECT status, COALESCE(attrs->>'work_order', ''), COALESCE(attrs->>'downtime_event_id', '')
+		SELECT status, COALESCE(attrs->>'work_order', attrs->>'previous_work_order', ''), COALESCE(attrs->>'downtime_event_id', '')
 		FROM mes_alerts WHERE id = $1 AND attrs->>'kind' = $2
 		FOR UPDATE`, parsed, FaultReportKind).Scan(&status, &workOrder, &downtime)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -45,7 +45,7 @@ func (s *Store) DeleteFaultReport(ctx context.Context, id string) error {
 		return err
 	}
 	if workOrder != "" {
-		return fmt.Errorf("this report is already work order %s — delete or cancel the work order instead: %w", workOrder, ErrConflict)
+		return fmt.Errorf("this report was made into work order %s, so it is kept — reject it instead if it needs no work: %w", workOrder, ErrConflict)
 	}
 	if status != "new" && status != "ack" {
 		return fmt.Errorf("this report is %s, so it is a record of what was decided — it cannot be deleted: %w", status, ErrConflict)

@@ -221,9 +221,10 @@ func (s *Store) DeleteWorkOrder(ctx context.Context, num string) error {
 	}
 	var id, status string
 	var completed bool
+	var scheduleID *uuid.UUID
 	err := s.pool.QueryRow(ctx,
-		`SELECT id::text, status, completed_at IS NOT NULL FROM mes_work_orders WHERE num = $1`, num).
-		Scan(&id, &status, &completed)
+		`SELECT id::text, status, completed_at IS NOT NULL, pm_schedule_id FROM mes_work_orders WHERE num = $1`, num).
+		Scan(&id, &status, &completed, &scheduleID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -249,11 +250,18 @@ func (s *Store) DeleteWorkOrder(ctx context.Context, num string) error {
 		return fmt.Errorf("work order %s was raised from %d fault report(s); cancel it instead so the report keeps its link: %w",
 			num, faults, ErrConflict)
 	}
-	return s.deleteRegisterRow(ctx, registerDelete{
+	if err := s.deleteRegisterRow(ctx, registerDelete{
 		table: "mes_work_orders", keyCol: "id", key: id,
 		noun: "work order", hint: "it is scheduled, so cancel the block first",
 		refs: []tableRef{{"mes_schedule_blocks", "work_order_id", "schedule blocks"}},
-	})
+	}); err != nil {
+		return err
+	}
+	// Cancelling it skipped the service already.
+	if scheduleID != nil && status != "cancelled" {
+		s.skipService(ctx, *scheduleID, num)
+	}
+	return nil
 }
 
 // DeleteDowntimeEvent removes a downtime event. Nothing references one, so the
@@ -323,7 +331,7 @@ func (s *Store) DeleteDowntimeEvent(ctx context.Context, id string) error {
 // (mes_work_orders.pm_schedule_id). Deleting it then used to fail on that
 // constraint and come back as a 500 carrying the raw database error; it is
 // refused with a sentence instead. A schedule that has run is part of the
-// machine's record; to stop it running soon, move its next due date.
+// machine's record; to stop it running, pause it.
 func (s *Store) DeletePMSchedule(ctx context.Context, id string) error {
 	parsed, err := uuid.Parse(strings.TrimSpace(id))
 	if err != nil {
@@ -331,7 +339,7 @@ func (s *Store) DeletePMSchedule(ctx context.Context, id string) error {
 	}
 	return s.deleteRegisterRow(ctx, registerDelete{
 		table: "mes_pm_schedules", keyCol: "id", key: parsed.String(),
-		noun: "schedule", hint: "it has run, so keep it, or move its next due date if it should not run soon",
+		noun: "schedule", hint: "it has run, so keep it, and pause it if it should not run",
 		refs: []tableRef{{"mes_work_orders", "pm_schedule_id", "work orders"}},
 	})
 }

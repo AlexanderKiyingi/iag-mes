@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -99,7 +100,8 @@ func (a *API) CreatePMSchedule(c *gin.Context) {
 }
 
 func (a *API) ReliabilitySummary(c *gin.Context) {
-	plant := c.DefaultQuery("plant", "kampala")
+	// No factory named means every factory.
+	plant := strings.TrimSpace(c.Query("plant"))
 	since := querySince(c, 90)
 	items, err := a.Store.ReliabilityByPlant(c.Request.Context(), plant, since)
 	if err != nil {

@@ -31,7 +31,7 @@ func TestListWorkOrdersOfType(t *testing.T) {
 		return out
 	}
 
-	prod, err := s.ListWorkOrdersOfType(ctx, "", "production", 200)
+	prod, err := s.ListWorkOrdersOfType(ctx, "", "production", 200, 0)
 	if err != nil {
 		t.Fatalf("list production: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestListWorkOrdersOfType(t *testing.T) {
 		t.Fatalf("unfiltered list saw %v", got)
 	}
 
-	open, err := s.ListWorkOrdersOfType(ctx, "open", "breakdown", 200)
+	open, err := s.ListWorkOrdersOfType(ctx, "open", "breakdown", 200, 0)
 	if err != nil {
 		t.Fatalf("list open breakdown: %v", err)
 	}

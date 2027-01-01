@@ -14,7 +14,7 @@ import (
 )
 
 func (a *API) ListWorkOrders(c *gin.Context) {
-	items, err := a.Store.ListWorkOrdersOfType(c.Request.Context(), c.Query("status"), strings.TrimSpace(c.Query("wo_type")), queryLimit(c))
+	items, err := a.Store.ListWorkOrdersOfType(c.Request.Context(), c.Query("status"), strings.TrimSpace(c.Query("wo_type")), queryLimit(c), queryOffset(c))
 	if err != nil {
 		writeStoreError(c, err)
 		return
@@ -69,6 +69,14 @@ func (a *API) CreateWorkOrder(c *gin.Context) {
 		return
 	}
 	body.Priority = priority
+	if body.Status == "completed" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "raise the work order first, then complete it"})
+		return
+	}
+	if err := store.CheckDecisionAttrs(nil, body.Attrs); err != nil {
+		writeStoreError(c, err)
+		return
+	}
 	// Who raised it — the approval rule's four eyes need to know.
 	if body.Attrs == nil {
 		body.Attrs = map[string]any{}
@@ -84,6 +92,10 @@ func (a *API) CreateWorkOrder(c *gin.Context) {
 		return
 	}
 	a.Store.ApplyApprovalRule(c.Request.Context(), &body, actor)
+	// Work that needs approval cannot be raised as already started.
+	if body.Status == "in_progress" && store.CheckStart(&body) != nil {
+		body.Status = "open"
+	}
 	if body.Num == "" {
 		num, err := a.Store.NextWorkOrderNum(c.Request.Context())
 		if err != nil {
@@ -130,7 +142,7 @@ func (a *API) ListDowntimeEvents(c *gin.Context) {
 		})
 		return
 	}
-	items, err := a.Store.ListDowntimeEvents(c.Request.Context(), c.Query("asset"), state, queryLimit(c))
+	items, err := a.Store.ListDowntimeEvents(c.Request.Context(), c.Query("asset"), state, queryLimit(c), queryOffset(c))
 	if err != nil {
 		writeStoreError(c, err)
 		return

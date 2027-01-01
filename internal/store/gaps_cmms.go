@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -43,81 +42,6 @@ func (s *Store) NextWorkOrderNum(ctx context.Context) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("no free work-order number after 1000 tries")
-}
-
-func (s *Store) PatchWorkOrder(ctx context.Context, num string, patch WorkOrderPatch) (*WorkOrder, error) {
-	wo, err := s.GetWorkOrder(ctx, num)
-	if err != nil {
-		return nil, err
-	}
-	priorStatus := wo.Status
-	priorAssignee := ""
-	if wo.Assignee != nil {
-		priorAssignee = *wo.Assignee
-	}
-	if patch.Title != nil {
-		wo.Title = *patch.Title
-	}
-	if patch.Priority != nil {
-		wo.Priority = *patch.Priority
-	}
-	if patch.Status != nil {
-		wo.Status = *patch.Status
-	}
-	if patch.Assignee != nil {
-		wo.Assignee = patch.Assignee
-	}
-	if patch.DueAt != nil {
-		wo.DueAt = patch.DueAt
-	}
-	if patch.Checklist != nil {
-		if wo.Attrs == nil {
-			wo.Attrs = map[string]any{}
-		}
-		wo.Attrs["checklist"] = patch.Checklist
-	}
-	if patch.Attrs != nil {
-		if wo.Attrs == nil {
-			wo.Attrs = map[string]any{}
-		}
-		for k, v := range patch.Attrs {
-			wo.Attrs[k] = v
-		}
-	}
-	// A status moved by PATCH meets the same rules as /start and /complete;
-	// otherwise the gates would only stop the clients that use those routes.
-	if wo.Status != priorStatus {
-		switch wo.Status {
-		case "in_progress":
-			if err := CheckStart(wo); err != nil {
-				return nil, err
-			}
-		case "completed":
-			if err := CheckCompletion(wo); err != nil {
-				return nil, err
-			}
-		}
-	}
-	attrs, _ := json.Marshal(wo.Attrs)
-	err = s.pool.QueryRow(ctx, `
-		UPDATE mes_work_orders
-		SET title=$2, priority=$3, status=$4, assignee=$5, due_at=$6, attrs=$7::jsonb, updated_at=NOW()
-		WHERE num=$1
-		RETURNING id, num, title, asset_tag, wo_type, priority, status, assignee, due_at, completed_at, attrs, created_at, updated_at`,
-		num, wo.Title, wo.Priority, wo.Status, wo.Assignee, wo.DueAt, attrs).Scan(
-		&wo.ID, &wo.Num, &wo.Title, &wo.AssetTag, &wo.WOType, &wo.Priority, &wo.Status,
-		&wo.Assignee, &wo.DueAt, &wo.CompletedAt, &attrs, &wo.CreatedAt, &wo.UpdatedAt)
-	if err != nil {
-		return nil, err
-	}
-	wo.Attrs = scanAttrs(attrs)
-	if wo.Assignee != nil && *wo.Assignee != "" && !strings.EqualFold(*wo.Assignee, priorAssignee) {
-		s.NotifyAssigned(ctx, wo)
-	}
-	if wo.Status == "completed" && priorStatus != "completed" {
-		s.afterInstallationWork(ctx, wo)
-	}
-	return wo, nil
 }
 
 func (s *Store) StartWorkOrder(ctx context.Context, num string) (*WorkOrder, error) {
@@ -201,22 +125,17 @@ func (s *Store) CreatePMTemplate(ctx context.Context, t PMTemplate) (*PMTemplate
 }
 
 func (s *Store) CreatePMSchedule(ctx context.Context, sch PMSchedule) (*PMSchedule, error) {
-	err := s.pool.QueryRow(ctx, `
+	return scanPMSchedule(s.pool.QueryRow(ctx, `
 		INSERT INTO mes_pm_schedules (template_id, asset_tag, next_due_at, status)
 		VALUES ($1,$2,$3,COALESCE(NULLIF($4,''),'scheduled'))
-		RETURNING id, num, template_id, asset_tag, next_due_at, last_done_at, status`,
-		sch.TemplateID, sch.AssetTag, sch.NextDueAt, sch.Status).Scan(
-		&sch.ID, &sch.Num, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status)
-	if err != nil {
-		return nil, err
-	}
-	return &sch, nil
+		RETURNING `+pmScheduleColumns,
+		sch.TemplateID, sch.AssetTag, sch.NextDueAt, sch.Status))
 }
 
 func (s *Store) SyncPMScheduleStatuses(ctx context.Context) (overdue int, err error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE mes_pm_schedules SET status = 'overdue', updated_at = NOW()
-		WHERE status = 'scheduled' AND next_due_at < NOW()
+		WHERE status = 'scheduled' AND next_due_at < NOW() AND paused_at IS NULL
 		  AND asset_tag NOT IN (SELECT tag FROM mes_assets WHERE status = 'retired')`)
 	if err != nil {
 		return 0, err
@@ -242,30 +161,27 @@ func (s *Store) GetPMTemplate(ctx context.Context, id uuid.UUID) (*PMTemplate, e
 	return &t, nil
 }
 
-func (s *Store) AdvancePMScheduleAfterComplete(ctx context.Context, scheduleID uuid.UUID) error {
-	schRows, err := s.pool.Query(ctx, `
-		SELECT s.id, s.num, s.template_id, s.asset_tag, s.next_due_at, s.last_done_at, s.status, t.interval_days,
-		       COALESCE((t.attrs->>'fixed_dates')::boolean, false)
+// advanceSchedule records a service as done and sets the next one. skipped says
+// its date was already moved on when the job was cancelled, before it was
+// reopened and done after all.
+func advanceSchedule(ctx context.Context, tx pgx.Tx, scheduleID uuid.UUID, skipped bool) error {
+	var due time.Time
+	var intervalDays int
+	var fixed bool
+	err := tx.QueryRow(ctx, `
+		SELECT s.next_due_at, t.interval_days, COALESCE((t.attrs->>'fixed_dates')::boolean, false)
 		FROM mes_pm_schedules s
 		JOIN mes_pm_templates t ON t.id = s.template_id
-		WHERE s.id = $1`, scheduleID)
+		WHERE s.id = $1 FOR UPDATE OF s`, scheduleID).Scan(&due, &intervalDays, &fixed)
 	if err != nil {
 		return err
 	}
-	defer schRows.Close()
-	if !schRows.Next() {
-		return ErrNotFound
-	}
-	var sch PMSchedule
-	var intervalDays int
-	var fixed bool
-	if err := schRows.Scan(&sch.ID, &sch.Num, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status, &intervalDays, &fixed); err != nil {
-		return err
-	}
-	schRows.Close()
 	now := time.Now().UTC()
-	next := nextDueAfter(sch.NextDueAt, intervalDays, fixed, now)
-	_, err = s.pool.Exec(ctx, `
+	next := nextDueAfter(due, intervalDays, fixed, now)
+	if fixed && skipped && due.After(now) {
+		next = due
+	}
+	_, err = tx.Exec(ctx, `
 		UPDATE mes_pm_schedules SET last_done_at=$2, next_due_at=$3, status='scheduled', updated_at=NOW()
 		WHERE id=$1`, scheduleID, now, next)
 	return err

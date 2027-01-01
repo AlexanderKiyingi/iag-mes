@@ -266,8 +266,12 @@ func TestFixedDatesSurviveALateJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schedule: %v", err)
 	}
-	if err := st.AdvancePMScheduleAfterComplete(ctx, sch.ID); err != nil {
-		t.Fatalf("advance: %v", err)
+	wo, err := st.CreateWorkOrderFromPM(ctx, *sch, *tpl)
+	if err != nil {
+		t.Fatalf("job: %v", err)
+	}
+	if _, err := st.CompleteWorkOrder(ctx, wo.Num); err != nil {
+		t.Fatalf("complete: %v", err)
 	}
 	list, _ := st.ListPMSchedules(ctx, tag)
 	if len(list) != 1 || !list[0].NextDueAt.Equal(due.AddDate(0, 0, 30)) {
