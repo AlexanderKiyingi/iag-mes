@@ -101,17 +101,24 @@ func (s *Store) NotifyAssigned(ctx context.Context, wo *WorkOrder) {
 	if wo == nil || wo.Assignee == nil || strings.TrimSpace(*wo.Assignee) == "" {
 		return
 	}
-	name := strings.TrimSpace(*wo.Assignee)
-	var userID *string
-	_ = s.pool.QueryRow(ctx, `SELECT user_id::text FROM mes_technicians WHERE lower(name) = lower($1) AND active LIMIT 1`, name).Scan(&userID)
+	s.NotifyPerson(ctx, wo, *wo.Assignee, fmt.Sprintf("%s assigned to %s", wo.Num, strings.TrimSpace(*wo.Assignee)),
+		fmt.Sprintf("%s on %s (%s priority).", wo.Title, wo.AssetTag, wo.Priority))
+}
+
+// NotifyPerson sends one person a notice about a job, if they have a login,
+// and the assignments audience with it.
+func (s *Store) NotifyPerson(ctx context.Context, wo *WorkOrder, person, title, message string) {
 	n := Notice{
 		Audience: AudienceAssignments,
-		Title:    fmt.Sprintf("%s assigned to %s", wo.Num, name),
-		Message:  fmt.Sprintf("%s on %s (%s priority).", wo.Title, wo.AssetTag, wo.Priority),
+		Title:    title,
+		Message:  message,
 		Critical: wo.Priority == "critical",
 		Key:      wo.AssetTag,
 	}
-	if userID != nil && *userID != "" {
+	var userID *string
+	_ = s.pool.QueryRow(ctx, `SELECT user_id::text FROM mes_technicians WHERE lower(name) = lower($1) AND active LIMIT 1`,
+		strings.TrimSpace(person)).Scan(&userID)
+	if userID != nil {
 		n.Recipient = *userID
 	}
 	s.Notify(ctx, n)

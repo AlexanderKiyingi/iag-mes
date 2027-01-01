@@ -141,6 +141,12 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.GET("/work-orders/:num", appmw.RequirePermission("mes.view_work_order"), api.GetWorkOrder)
 		v1.PATCH("/work-orders/:num", appmw.RequirePermission("mes.change_work_order"), api.PatchWorkOrder)
 		v1.POST("/work-orders/:num/start", appmw.RequirePermission("mes.change_work_order"), api.StartWorkOrder)
+		// The job card: received by the team or person, filled in, and sent
+		// back, which closes the work order (job_cards.go).
+		v1.POST("/work-orders/:num/receive", appmw.RequirePermission("mes.change_work_order"), api.ReceiveWorkOrder)
+		v1.PUT("/work-orders/:num/job-card", appmw.RequirePermission("mes.change_work_order"), api.SaveJobCard)
+		v1.POST("/work-orders/:num/job-card/send", appmw.RequirePermission("mes.complete_work_order"), api.SendJobCard)
+		v1.POST("/work-orders/:num/job-card/send-back", appmw.RequirePermission("mes.approve_work_order"), api.SendBackJobCard)
 		v1.POST("/work-orders/:num/complete", appmw.RequirePermission("mes.complete_work_order"), api.CompleteWorkOrder)
 		// Maintenance phase 2: checklists run step by step, sign-off, failure
 		// codes and approval (internal/store/maintenance_phase2.go).
@@ -196,6 +202,9 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.GET("/technicians", appmw.RequirePermission("mes.view_work_order"), api.ListTechnicians)
 		// Supervisors add people HR lists to the maintenance team and take
 		// them off it; approve_work_order is the supervisor's permission.
+		v1.GET("/teams", appmw.RequirePermission("mes.view_work_order"), api.ListTeams)
+		v1.POST("/teams", appmw.RequirePermission("mes.approve_work_order"), api.SaveTeam)
+		v1.PATCH("/teams/:id", appmw.RequirePermission("mes.approve_work_order"), api.SaveTeam)
 		v1.GET("/technicians/candidates", appmw.RequirePermission("mes.approve_work_order"), api.TechnicianCandidates)
 		v1.POST("/technicians/claim", appmw.RequirePermission("mes.approve_work_order"), api.ClaimTechnician)
 		v1.POST("/technicians/:id/release", appmw.RequirePermission("mes.approve_work_order"), api.ReleaseTechnician)

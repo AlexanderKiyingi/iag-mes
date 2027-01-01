@@ -82,6 +82,10 @@ func (a *API) CreateWorkOrder(c *gin.Context) {
 	if body.Attrs == nil {
 		body.Attrs = map[string]any{}
 	}
+	if err := a.Store.ResolveTeam(c.Request.Context(), body.Attrs); err != nil {
+		writeStoreError(c, err)
+		return
+	}
 	actor := appmw.ActorName(c)
 	if _, ok := body.Attrs["raised_by"]; !ok {
 		body.Attrs["raised_by"] = actor

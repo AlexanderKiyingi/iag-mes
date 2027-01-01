@@ -50,6 +50,7 @@ type FaultReportConvert struct {
 	Title    string     `json:"title"`
 	Priority string     `json:"priority"`
 	Assignee *string    `json:"assignee"`
+	TeamID   string     `json:"team_id"`
 	DueAt    *time.Time `json:"due_at"`
 }
 
@@ -244,6 +245,10 @@ func (s *Store) ConvertFaultReport(ctx context.Context, id uuid.UUID, in FaultRe
 	if title == "" {
 		title = report.Message
 	}
+	team := map[string]any{"team_id": in.TeamID}
+	if err := s.ResolveTeam(ctx, team); err != nil {
+		return nil, nil, err
+	}
 	num, err := s.NextWorkOrderNum(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -266,6 +271,8 @@ func (s *Store) ConvertFaultReport(ctx context.Context, id uuid.UUID, in FaultRe
 			"description":     report.Attrs["description"],
 			"reported_by":     report.Attrs["reported_by"],
 			"raised_by":       actor,
+			"team_id":         team["team_id"],
+			"team":            team["team"],
 		},
 	})
 	if err != nil {
@@ -442,7 +449,8 @@ func checklistPatch(wo *WorkOrder, entries []ChecklistEntry, actor string) (Work
 			return WorkOrderPatch{}, err
 		}
 		entry := map[string]any{
-			"index":  e.Index,
+			// As JSON reads it back: CheckCompletion may run on this same value.
+			"index":  float64(e.Index),
 			"step":   steps[e.Index],
 			"result": result,
 			"by":     actor,
@@ -645,7 +653,8 @@ func canonicalIn(list []string, value string) (string, bool) {
 	return "", false
 }
 
-func (s *Store) SetFailure(ctx context.Context, num string, in FailureInput, actor string) (*WorkOrder, error) {
+// canonicalFailure checks a failure code against the catalogue.
+func canonicalFailure(in FailureInput, actor string) (map[string]any, error) {
 	problem, ok1 := canonicalIn(FailureCatalog.Problems, in.Problem)
 	cause, ok2 := canonicalIn(FailureCatalog.Causes, in.Cause)
 	remedy, ok3 := canonicalIn(FailureCatalog.Remedies, in.Remedy)
@@ -659,6 +668,14 @@ func (s *Store) SetFailure(ctx context.Context, num string, in FailureInput, act
 	failure := map[string]any{"problem": problem, "cause": cause, "remedy": remedy, "by": actor}
 	if note != "" {
 		failure["note"] = note
+	}
+	return failure, nil
+}
+
+func (s *Store) SetFailure(ctx context.Context, num string, in FailureInput, actor string) (*WorkOrder, error) {
+	failure, err := canonicalFailure(in, actor)
+	if err != nil {
+		return nil, err
 	}
 	return s.updateWorkOrder(ctx, num, func(*WorkOrder) (WorkOrderPatch, error) {
 		return WorkOrderPatch{Attrs: map[string]any{"failure": failure}}, nil
