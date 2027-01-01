@@ -18,6 +18,10 @@ type WorkOrderPatch struct {
 	DueAt     *time.Time     `json:"due_at"`
 	Checklist []any          `json:"checklist"`
 	Attrs     map[string]any `json:"attrs"`
+	// ClearDueAt takes the due date off; a missing due_at leaves it alone.
+	ClearDueAt bool `json:"clear_due_at"`
+	// EditedBy is who is making the change, for the approval rule.
+	EditedBy string `json:"-"`
 }
 
 // NextWorkOrderNum hands out the next WO-<n> from mes_work_order_num_seq
@@ -49,12 +53,37 @@ func (s *Store) StartWorkOrder(ctx context.Context, num string) (*WorkOrder, err
 	return s.PatchWorkOrder(ctx, num, WorkOrderPatch{Status: &status})
 }
 
+// CreateWorkOrderFromPM raises a schedule's job, due when the schedule is.
 func (s *Store) CreateWorkOrderFromPM(ctx context.Context, sch PMSchedule, tpl PMTemplate) (*WorkOrder, error) {
+	return s.createWorkOrderFromPM(ctx, sch, tpl, sch.NextDueAt)
+}
+
+// CreateWorkOrderFromMeter raises the job of a service due by running hours.
+// The calendar date can be months away, so the job is due when the hours run
+// out at the machine's recent rate: now if they have, or if no rate is known.
+func (s *Store) CreateWorkOrderFromMeter(ctx context.Context, sch PMSchedule, tpl PMTemplate, m MeterStatus) (*WorkOrder, error) {
+	now := time.Now().UTC()
+	due := now
+	if m.State == "due_soon" && m.UsedHours != nil {
+		rate, ok, err := s.meterRate(ctx, sch.AssetTag, now)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			due = now.Add(time.Duration((m.IntervalHours - *m.UsedHours) / rate * 24 * float64(time.Hour)))
+		}
+	}
+	if sch.NextDueAt.Before(due) {
+		due = sch.NextDueAt
+	}
+	return s.createWorkOrderFromPM(ctx, sch, tpl, due)
+}
+
+func (s *Store) createWorkOrderFromPM(ctx context.Context, sch PMSchedule, tpl PMTemplate, due time.Time) (*WorkOrder, error) {
 	num, err := s.NextWorkOrderNum(ctx)
 	if err != nil {
 		return nil, err
 	}
-	due := sch.NextDueAt
 	attrs := map[string]any{
 		"checklist":     tpl.Checklist,
 		"pm_template":   tpl.Code,
@@ -132,15 +161,36 @@ func (s *Store) CreatePMSchedule(ctx context.Context, sch PMSchedule) (*PMSchedu
 		sch.TemplateID, sch.AssetTag, sch.NextDueAt, sch.Status))
 }
 
-func (s *Store) SyncPMScheduleStatuses(ctx context.Context) (overdue int, err error) {
-	tag, err := s.pool.Exec(ctx, `
+// SyncPMScheduleStatuses marks schedules overdue once their due day has ended
+// at the machine's factory, and returns the ones it marked. A service due this
+// morning is not late until tomorrow.
+func (s *Store) SyncPMScheduleStatuses(ctx context.Context) ([]PMSchedule, error) {
+	rows, err := s.pool.Query(ctx, `
 		UPDATE mes_pm_schedules SET status = 'overdue', updated_at = NOW()
-		WHERE status = 'scheduled' AND next_due_at < NOW() AND paused_at IS NULL
-		  AND asset_tag NOT IN (SELECT tag FROM mes_assets WHERE status = 'retired')`)
+		WHERE id IN (
+			SELECT sch.id FROM mes_pm_schedules sch
+			LEFT JOIN mes_assets a ON a.tag = sch.asset_tag
+			LEFT JOIN mes_sections sec ON sec.id = a.section_id
+			LEFT JOIN mes_plants p ON p.id = sec.plant_id
+			LEFT JOIN pg_timezone_names z ON z.name = p.timezone
+			WHERE sch.status = 'scheduled' AND sch.paused_at IS NULL AND sch.next_due_at < NOW()
+			  AND a.status IS DISTINCT FROM 'retired'
+			  AND (sch.next_due_at AT TIME ZONE COALESCE(z.name, 'UTC'))::date
+			    < (NOW() AT TIME ZONE COALESCE(z.name, 'UTC'))::date)
+		RETURNING `+pmScheduleColumns)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return int(tag.RowsAffected()), nil
+	defer rows.Close()
+	var out []PMSchedule
+	for rows.Next() {
+		sch, err := scanPMSchedule(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *sch)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) GetPMTemplate(ctx context.Context, id uuid.UUID) (*PMTemplate, error) {

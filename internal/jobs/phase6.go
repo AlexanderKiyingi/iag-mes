@@ -75,6 +75,10 @@ func GenerateAIRecommendations(ctx context.Context, st *store.Store) (int, error
 }
 
 func GenerateEnergyInsights(ctx context.Context, st *store.Store, plantCode string) (int, error) {
+	return forPlants(ctx, st, plantCode, plantEnergyInsights)
+}
+
+func plantEnergyInsights(ctx context.Context, st *store.Store, plantCode string) (int, error) {
 	since := time.Now().UTC().AddDate(0, 0, -1)
 	summary, err := st.EnergySummary(ctx, plantCode, since)
 	if err != nil {

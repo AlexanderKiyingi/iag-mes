@@ -162,7 +162,7 @@ func (s *Store) EnergySummary(ctx context.Context, plantCode string, since time.
 	rows, err := s.pool.Query(ctx, `
 		SELECT tariff_band, COALESCE(SUM(kwh),0)
 		FROM mes_energy_readings
-		WHERE plant_code=$1 AND recorded_at >= $2
+		WHERE ($1 = '' OR plant_code = $1) AND recorded_at >= $2
 		GROUP BY tariff_band`, plantCode, since)
 	if err != nil {
 		return nil, err

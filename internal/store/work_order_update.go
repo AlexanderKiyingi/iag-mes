@@ -88,6 +88,8 @@ func (s *Store) updateWorkOrder(ctx context.Context, num string, build func(*Wor
 	}
 	if patch.DueAt != nil {
 		wo.DueAt = patch.DueAt
+	} else if patch.ClearDueAt {
+		wo.DueAt = nil
 	}
 	if wo.Attrs == nil {
 		wo.Attrs = map[string]any{}
@@ -95,8 +97,14 @@ func (s *Store) updateWorkOrder(ctx context.Context, num string, build func(*Wor
 	if patch.Checklist != nil {
 		wo.Attrs["checklist"] = patch.Checklist
 	}
+	estimateBefore := estimatedCostOf(wo.Attrs)
 	for k, v := range patch.Attrs {
 		wo.Attrs[k] = v
+	}
+
+	approvalRequested := false
+	if estimatedCostOf(wo.Attrs) > estimateBefore && !finished(prior) && wo.Status != "cancelled" {
+		approvalRequested = reapplyApprovalRule(ctx, tx, wo, patch.EditedBy)
 	}
 
 	completing := wo.Status == "completed" && prior != "completed"
@@ -127,6 +135,7 @@ func (s *Store) updateWorkOrder(ctx context.Context, num string, build func(*Wor
 	if err != nil {
 		return nil, err
 	}
+	wo.ApprovalRequested = approvalRequested
 	if completing {
 		if scheduleID != nil && !doneBefore {
 			skipped, _ := wo.Attrs["service_skipped"].(bool)

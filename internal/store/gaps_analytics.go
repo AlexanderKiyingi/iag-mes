@@ -23,6 +23,7 @@ type DowntimeParetoRow struct {
 }
 
 type ShiftMetricRow struct {
+	PlantCode string  `json:"plant_code"`
 	ShiftName string  `json:"shift_name"`
 	Samples   int     `json:"samples"`
 	AvgOutput float64 `json:"avg_output_kg"`
@@ -86,7 +87,7 @@ func (s *Store) ReliabilityByPlant(ctx context.Context, plantCode string, since 
 	return out, nil
 }
 
-func (s *Store) DowntimePareto(ctx context.Context, since time.Time, limit int) ([]DowntimeParetoRow, error) {
+func (s *Store) DowntimePareto(ctx context.Context, plantCode string, since time.Time, limit int) ([]DowntimeParetoRow, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -96,9 +97,14 @@ func (s *Store) DowntimePareto(ctx context.Context, since time.Time, limit int) 
 		       COALESCE(SUM(EXTRACT(EPOCH FROM (COALESCE(ended_at, NOW()) - started_at)) / 60.0), 0) AS minutes
 		FROM mes_downtime_events
 		WHERE started_at >= $1 AND state IN ('open', 'closed')
+		  AND ($2 = '' OR asset_tag IN (
+		        SELECT a.tag FROM mes_assets a
+		        JOIN mes_sections sec ON sec.id = a.section_id
+		        JOIN mes_plants p ON p.id = sec.plant_id
+		        WHERE p.code = $2))
 		GROUP BY category, COALESCE(NULLIF(reason,''), category)
 		ORDER BY minutes DESC
-		LIMIT $2`, since, limit)
+		LIMIT $3`, since, plantCode, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +130,7 @@ func (s *Store) DowntimePareto(ctx context.Context, since time.Time, limit int) 
 	return items, nil
 }
 
-func (s *Store) SixBigLosses(ctx context.Context, since time.Time) ([]SixBigLossRow, error) {
+func (s *Store) SixBigLosses(ctx context.Context, plantCode string, since time.Time) ([]SixBigLossRow, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT
 			CASE
@@ -139,8 +145,13 @@ func (s *Store) SixBigLosses(ctx context.Context, since time.Time) ([]SixBigLoss
 			COALESCE(SUM(EXTRACT(EPOCH FROM (COALESCE(ended_at, NOW()) - started_at)) / 60.0), 0) AS minutes
 		FROM mes_downtime_events
 		WHERE started_at >= $1 AND state IN ('open', 'closed')
+		  AND ($2 = '' OR asset_tag IN (
+		        SELECT a.tag FROM mes_assets a
+		        JOIN mes_sections sec ON sec.id = a.section_id
+		        JOIN mes_plants p ON p.id = sec.plant_id
+		        WHERE p.code = $2))
 		GROUP BY 1
-		ORDER BY minutes DESC`, since)
+		ORDER BY minutes DESC`, since, plantCode)
 	if err != nil {
 		return nil, err
 	}
@@ -168,12 +179,12 @@ func (s *Store) SixBigLosses(ctx context.Context, since time.Time) ([]SixBigLoss
 // mes_shift_logs, a table no handler ever wrote.
 func (s *Store) ShiftAnalysis(ctx context.Context, plantCode string, since time.Time) ([]ShiftMetricRow, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT substring(scope_key FROM length($1) + 2), COUNT(*)::int, COALESCE(AVG(value), 0)::float8
+		SELECT plant_code, substring(scope_key FROM length(plant_code) + 2), COUNT(*)::int, COALESCE(AVG(value), 0)::float8
 		FROM mes_kpi_snapshots
 		WHERE source = 'production' AND scope_type = 'shift' AND kpi_code = 'SHIFT_OUTPUT_KG'
-		  AND plant_code = $1 AND recorded_at >= $2
-		GROUP BY scope_key
-		ORDER BY scope_key`, plantCode, since)
+		  AND ($1 = '' OR plant_code = $1) AND recorded_at >= $2
+		GROUP BY plant_code, scope_key
+		ORDER BY plant_code, scope_key`, plantCode, since)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +192,7 @@ func (s *Store) ShiftAnalysis(ctx context.Context, plantCode string, since time.
 	out := []ShiftMetricRow{}
 	for rows.Next() {
 		var row ShiftMetricRow
-		if err := rows.Scan(&row.ShiftName, &row.Samples, &row.AvgOutput); err != nil {
+		if err := rows.Scan(&row.PlantCode, &row.ShiftName, &row.Samples, &row.AvgOutput); err != nil {
 			return nil, err
 		}
 		out = append(out, row)
@@ -198,7 +209,7 @@ func (s *Store) DailyProductionSummary(ctx context.Context, plantCode string, da
 	measures := map[string]float64{}
 	rows, err := s.pool.Query(ctx, `
 		SELECT kpi_code, value::float8 FROM mes_kpi_snapshots
-		WHERE source = 'production' AND scope_type = 'plant' AND plant_code = $1
+		WHERE source = 'production' AND scope_type = 'plant' AND ($1 = '' OR plant_code = $1)
 		  AND kpi_code LIKE 'PROD_%'
 		  -- period_start is the plant's local midnight expressed in UTC; a
 		  -- 24 h window centred on UTC midnight contains exactly one of them
@@ -215,7 +226,7 @@ func (s *Store) DailyProductionSummary(ctx context.Context, plantCode string, da
 			rows.Close()
 			return nil, err
 		}
-		measures[code] = v
+		measures[code] += v
 	}
 	rows.Close()
 	downtime, _ := s.ListDowntimeEvents(ctx, "", "", 100, 0)

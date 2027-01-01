@@ -707,9 +707,9 @@ func (s *Store) FailureCauses(ctx context.Context, since time.Time, plant string
 
 // approvalThresholdFor reads the factory's threshold (attrs.approval_threshold,
 // set through PATCH /plants). Zero or absent means nothing needs approval.
-func (s *Store) approvalThresholdFor(ctx context.Context, assetTag string) float64 {
+func approvalThresholdFor(ctx context.Context, q rowQuerier, assetTag string) float64 {
 	var raw *string
-	_ = s.pool.QueryRow(ctx, `
+	_ = q.QueryRow(ctx, `
 		SELECT p.attrs->>'approval_threshold'
 		FROM mes_assets a
 		JOIN mes_sections sec ON sec.id = a.section_id
@@ -741,7 +741,7 @@ func estimatedCostOf(attrs map[string]any) float64 {
 // ApplyApprovalRule marks a new work order as needing approval when its
 // estimate reaches the factory's threshold.
 func (s *Store) ApplyApprovalRule(ctx context.Context, wo *WorkOrder, requestedBy string) {
-	threshold := s.approvalThresholdFor(ctx, wo.AssetTag)
+	threshold := approvalThresholdFor(ctx, s.pool, wo.AssetTag)
 	if threshold <= 0 {
 		return
 	}
@@ -758,6 +758,44 @@ func (s *Store) ApplyApprovalRule(ctx context.Context, wo *WorkOrder, requestedB
 		"estimate":     estimate,
 		"threshold":    threshold,
 	}
+}
+
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// reapplyApprovalRule asks for approval when an edit raises the estimate to the
+// factory's threshold, or past what was approved. Without it a job raised
+// cheap could be made expensive afterwards. Started work goes back to open to
+// wait. It reports whether the job was not waiting before.
+func reapplyApprovalRule(ctx context.Context, q rowQuerier, wo *WorkOrder, editedBy string) bool {
+	estimate := estimatedCostOf(wo.Attrs)
+	prev, _ := wo.Attrs["approval"].(map[string]any)
+	if before := numberAttr(prev["estimate"]); before != nil && estimate <= *before {
+		return false
+	}
+	threshold := approvalThresholdFor(ctx, q, wo.AssetTag)
+	if threshold <= 0 || estimate < threshold {
+		return false
+	}
+	requestedBy, _ := prev["requested_by"].(string)
+	if requestedBy == "" {
+		requestedBy, _ = wo.Attrs["raised_by"].(string)
+	}
+	if requestedBy == "" {
+		requestedBy = editedBy
+	}
+	wo.Attrs["approval"] = map[string]any{
+		"state":        "pending",
+		"requested_by": requestedBy,
+		"estimate_by":  editedBy,
+		"estimate":     estimate,
+		"threshold":    threshold,
+	}
+	if wo.Status == "in_progress" {
+		wo.Status = "open"
+	}
+	return prev["state"] != "pending"
 }
 
 func approvalState(attrs map[string]any) string {
@@ -790,6 +828,9 @@ func CheckApprovalDecision(wo *WorkOrder, approve bool, reason, actor string) er
 	}
 	if by, _ := a["requested_by"].(string); by != "" && strings.EqualFold(by, actor) {
 		return fmt.Errorf("%w: the person who raised a work order cannot approve it", ErrConflict)
+	}
+	if by, _ := a["estimate_by"].(string); by != "" && strings.EqualFold(by, actor) {
+		return fmt.Errorf("%w: the person who set the estimate cannot approve it", ErrConflict)
 	}
 	if !approve && strings.TrimSpace(reason) == "" {
 		return fmt.Errorf("%w: say why the work is not approved", ErrBadInput)
@@ -828,6 +869,9 @@ func (s *Store) ApplyApprovalDecision(ctx context.Context, wo *WorkOrder, approv
 	return s.updateWorkOrder(ctx, wo.Num, func(now *WorkOrder) (WorkOrderPatch, error) {
 		if approvalState(now.Attrs) != "pending" {
 			return WorkOrderPatch{}, fmt.Errorf("%w: work order %s is not waiting for approval", ErrConflict, now.Num)
+		}
+		if estimatedCostOf(now.Attrs) != estimatedCostOf(wo.Attrs) {
+			return WorkOrderPatch{}, fmt.Errorf("%w: the estimate on work order %s has just changed; look at it again", ErrConflict, now.Num)
 		}
 		return patch, nil
 	})

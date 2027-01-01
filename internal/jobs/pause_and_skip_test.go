@@ -183,3 +183,83 @@ func TestPausedScheduleRaisesNothing(t *testing.T) {
 		t.Fatalf("resumed schedule raised %d", n)
 	}
 }
+
+func (r pmRig) alerts() (n int) {
+	r.t.Helper()
+	if err := r.pool.QueryRow(r.ctx, `SELECT COUNT(*) FROM mes_alerts WHERE source = $1`, r.tag).Scan(&n); err != nil {
+		r.t.Fatal(err)
+	}
+	return n
+}
+
+// A service whose job was raised in good time is still reported once it is
+// late, and only once.
+func TestLateServiceIsReportedOnce(t *testing.T) {
+	r := newPMRig(t)
+	now := time.Now().UTC()
+	sch := r.schedule(nil, now.Add(2*time.Hour))
+	if n, _ := r.run(sch.ID); n != 1 || r.alerts() != 0 {
+		t.Fatalf("raised in time: %d jobs, %d alerts", n, r.alerts())
+	}
+	move := func(due time.Time) {
+		t.Helper()
+		if _, err := r.pool.Exec(r.ctx, `UPDATE mes_pm_schedules SET next_due_at = $2 WHERE id = $1`, sch.ID, due); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move(now.Truncate(24 * time.Hour)) // earlier today
+	r.run(sch.ID)
+	if got := r.next(sch.ID).Status; got != "scheduled" || r.alerts() != 0 {
+		t.Fatalf("due today: %s, %d alerts", got, r.alerts())
+	}
+	move(now.Add(-48 * time.Hour))
+	for range 2 {
+		if n, _ := r.run(sch.ID); n != 1 {
+			t.Fatalf("%d jobs", n)
+		}
+	}
+	if got := r.next(sch.ID).Status; got != "overdue" || r.alerts() != 1 {
+		t.Fatalf("two days late: %s, %d alerts", got, r.alerts())
+	}
+}
+
+func TestHoursServiceIsDueWhenTheHoursRunOut(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name     string
+		last     float64 // 100 h ten days ago, this now; interval 500 h
+		from, to time.Duration
+	}{
+		{"run out", 700, -time.Hour, time.Hour},
+		{"nearly out", 560, 20 * time.Hour, 22 * time.Hour}, // 40 h left at 46 h a day
+	} {
+		r := newPMRig(t)
+		sch := r.schedule(map[string]any{"interval_hours": 500.0}, now.AddDate(0, 0, 200))
+		start := now.AddDate(0, 0, -10)
+		for _, m := range []store.MeterReadingInput{{Value: 100, RecordedAt: &start}, {Value: c.last}} {
+			if _, err := r.st.RecordMeterReading(r.ctx, r.tag, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, num := r.run(sch.ID)
+		wo, err := r.st.GetWorkOrder(r.ctx, num)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if in := wo.DueAt.Sub(now); in < c.from || in > c.to {
+			t.Fatalf("%s: due in %v", c.name, in)
+		}
+	}
+}
+
+func TestJobsRunForEveryFactoryWhenNoneIsNamed(t *testing.T) {
+	seen := map[string]bool{}
+	a, b := newPMRig(t), newPMRig(t)
+	n, err := forPlants(a.ctx, a.st, "", func(_ context.Context, _ *store.Store, plant string) (int, error) {
+		seen[plant] = true
+		return 1, nil
+	})
+	if err != nil || n != len(seen) || !seen["ps-"+a.tag[3:]] || !seen["ps-"+b.tag[3:]] {
+		t.Fatalf("%d, %v, %v", n, seen, err)
+	}
+}

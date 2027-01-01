@@ -19,11 +19,8 @@ import (
 
 func main() {
 	defaultPlant := strings.TrimSpace(os.Getenv("MES_JOBS_PLANT"))
-	if defaultPlant == "" {
-		defaultPlant = "kampala"
-	}
 
-	plant := flag.String("plant", defaultPlant, "plant code for KPI rollup and energy insights")
+	plant := flag.String("plant", defaultPlant, "plant code for KPI rollup and energy insights (empty = every factory)")
 	doKPI := flag.Bool("kpi", false, "rollup KPI snapshots")
 	doAlerts := flag.Bool("alerts", false, "evaluate telemetry alert rules")
 	doAI := flag.Bool("ai", false, "generate AI recommendations")
@@ -94,7 +91,7 @@ func runOnce(ctx context.Context, st *store.Store, o runOpts) error {
 		if err != nil {
 			return err
 		}
-		log.Printf("mes-jobs: wrote %d KPI snapshots for plant %s", n, o.plant)
+		log.Printf("mes-jobs: wrote %d KPI snapshots (plant %q, empty = all)", n, o.plant)
 	}
 	if o.runAll || o.alerts {
 		n, err := jobs.EvaluateTelemetryAlerts(ctx, st)
@@ -159,7 +156,7 @@ func runDaemon(ctx context.Context, st *store.Store, base runOpts) {
 		{name: "energy-insights", interval: 24 * time.Hour, opts: runOpts{energy: true, plant: base.plant}},
 	}
 
-	log.Printf("mes-jobs: daemon started (plant=%s)", base.plant)
+	log.Printf("mes-jobs: daemon started (plant=%q, empty = all)", base.plant)
 	for _, s := range schedules {
 		startScheduled(ctx, st, s)
 	}

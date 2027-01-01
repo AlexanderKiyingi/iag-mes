@@ -98,7 +98,7 @@ func (s *Store) PatchPMSchedule(ctx context.Context, id uuid.UUID, patch PMSched
 		SET next_due_at = COALESCE($2::timestamptz, next_due_at),
 		    status = CASE
 		        WHEN $2::timestamptz IS NULL THEN status
-		        WHEN $2::timestamptz < NOW() THEN 'overdue'
+		        WHEN $2::timestamptz < NOW() - INTERVAL '1 day' THEN 'overdue'
 		        ELSE 'scheduled'
 		    END,
 		    paused_at = CASE

@@ -2,6 +2,8 @@ package jobs
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"iag-mes/backend/internal/store"
@@ -15,6 +17,31 @@ import (
 // store.ApplyProductionRollup). OEE-01 is therefore the plant average of
 // production's figures.
 func RollupKPIs(ctx context.Context, st *store.Store, plantCode string) (int, error) {
+	return forPlants(ctx, st, plantCode, rollupPlantKPIs)
+}
+
+// forPlants runs a per-factory job for the one named, or for every factory.
+func forPlants(ctx context.Context, st *store.Store, plantCode string, job func(context.Context, *store.Store, string) (int, error)) (int, error) {
+	if plantCode != "" {
+		return job(ctx, st, plantCode)
+	}
+	plants, err := st.ListPlants(ctx)
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	var errs []error
+	for _, p := range plants {
+		n, err := job(ctx, st, p.Code)
+		total += n
+		if err != nil {
+			errs = append(errs, fmt.Errorf("factory %s: %w", p.Code, err))
+		}
+	}
+	return total, errors.Join(errs...)
+}
+
+func rollupPlantKPIs(ctx context.Context, st *store.Store, plantCode string) (int, error) {
 	assets, err := st.ListAssets(ctx, store.AssetFilter{PlantCode: plantCode})
 	if err != nil {
 		return 0, err
@@ -78,7 +105,7 @@ func RollupKPIs(ctx context.Context, st *store.Store, plantCode string) (int, er
 			written++
 		}
 	}
-	losses, err := st.SixBigLosses(ctx, since)
+	losses, err := st.SixBigLosses(ctx, plantCode, since)
 	if err == nil {
 		var totalMin float64
 		for _, l := range losses {

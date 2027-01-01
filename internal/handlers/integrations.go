@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -212,7 +213,7 @@ func (a *API) ListEnergyReadings(c *gin.Context) {
 }
 
 func (a *API) EnergySummary(c *gin.Context) {
-	plant := c.DefaultQuery("plant", "kampala")
+	plant := strings.TrimSpace(c.Query("plant")) // none means every factory
 	since := time.Now().UTC().AddDate(0, 0, -7)
 	if v := c.Query("since"); v != "" {
 		if t, err := time.Parse(time.RFC3339, v); err == nil {

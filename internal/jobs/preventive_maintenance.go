@@ -31,9 +31,15 @@ func SyncPreventiveMaintenance(ctx context.Context, st *store.Store) (created in
 }
 
 func syncPreventiveMaintenance(ctx context.Context, st *store.Store) (created int, overdue int, err error) {
-	overdue, err = st.SyncPMScheduleStatuses(ctx)
+	late, err := st.SyncPMScheduleStatuses(ctx)
 	if err != nil {
 		return 0, 0, err
+	}
+	overdue = len(late)
+	// Once, when it becomes late: its job is usually raised the day before, so
+	// telling people only when a job was raised late told them almost never.
+	for _, sch := range late {
+		noticeOverdue(ctx, st, sch)
 	}
 	schedules, err := st.ListPMSchedules(ctx, "")
 	if err != nil {
@@ -61,16 +67,6 @@ func syncPreventiveMaintenance(ctx context.Context, st *store.Store) (created in
 			continue
 		}
 		created++
-		if sch.Status == "overdue" {
-			msg := fmt.Sprintf("Preventive maintenance overdue for %s — work order auto-generated", sch.AssetTag)
-			_, _ = st.CreateAlert(ctx, store.Alert{
-				Severity:   "warn",
-				Source:     sch.AssetTag,
-				Message:    msg,
-				OccurredAt: now,
-			})
-			st.Notify(ctx, store.Notice{Audience: store.AudiencePMOverdue, Title: "PM overdue on " + sch.AssetTag, Message: msg, Key: sch.AssetTag})
-		}
 	}
 	// Running hours: a template with interval_hours is due by use as well as
 	// by date, whichever comes first. A work order is raised at 90 % of the
@@ -117,12 +113,18 @@ func syncPreventiveMaintenance(ctx context.Context, st *store.Store) (created in
 		if err != nil {
 			continue
 		}
-		if _, err := st.CreateWorkOrderFromPM(ctx, sch, *tpl); err != nil {
+		if _, err := st.CreateWorkOrderFromMeter(ctx, sch, *tpl, m); err != nil {
 			continue
 		}
 		created++
 	}
 	return created, overdue, nil
+}
+
+func noticeOverdue(ctx context.Context, st *store.Store, sch store.PMSchedule) {
+	msg := fmt.Sprintf("Preventive maintenance %s on %s was due %s and is not done.", sch.Num, sch.AssetTag, sch.NextDueAt.Format("2 January 2006"))
+	_, _ = st.CreateAlert(ctx, store.Alert{Severity: "warn", Source: sch.AssetTag, Message: msg})
+	st.Notify(ctx, store.Notice{Audience: store.AudiencePMOverdue, Title: "PM overdue on " + sch.AssetTag, Message: msg, Key: sch.AssetTag})
 }
 
 func deref(v *float64) float64 {
