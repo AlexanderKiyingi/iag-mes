@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"iag-mes/backend/internal/events"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -504,6 +505,34 @@ func (s *Store) RegisteredAssetRefs(ctx context.Context) (map[string]bool, error
 	return out, rows.Err()
 }
 
+// describeForStores adds what Stores needs to list a machine Finance has: which
+// fixed asset it is, its nameplate and where it stands, in words.
+func (s *Store) describeForStores(ctx context.Context, a *Asset, data map[string]any) {
+	data["finance_asset_ref"] = *a.FinanceAssetRef
+	if a.WarehouseAssetTag != nil {
+		data["warehouse_asset_tag"] = *a.WarehouseAssetTag
+	}
+	for key, attr := range map[string]string{"maker": "manufacturer", "model": "model", "serial_no": "serialNumber"} {
+		if v, _ := a.Attrs[attr].(string); strings.TrimSpace(v) != "" {
+			data[key] = strings.TrimSpace(v)
+		}
+	}
+	if a.PurchasedOn != nil {
+		data["purchased_on"] = a.PurchasedOn.Format("2006-01-02")
+	}
+	var floor, factory string
+	if err := s.pool.QueryRow(ctx, `SELECT sec.name, p.name FROM mes_sections sec JOIN mes_plants p ON p.id = sec.plant_id WHERE sec.id = $1`, a.SectionID).Scan(&floor, &factory); err != nil {
+		slog.Warn("machine event without its place", "tag", a.Tag, "err", err)
+	}
+	place := []string{}
+	for _, v := range []string{strings.TrimSpace(a.Location), floor, factory} {
+		if v != "" {
+			place = append(place, v)
+		}
+	}
+	data["place"] = strings.Join(place, ", ")
+}
+
 // publishAsset tells production about a registry change. The payload is
 // what prod_machines needs: tag, name, category, status, plant, section,
 // capacity — see production's ProjectMESAsset.
@@ -523,6 +552,9 @@ func (s *Store) publishAsset(ctx context.Context, eventType string, a *Asset) {
 	}
 	if a.Capacity != nil {
 		data["capacity"] = *a.Capacity
+	}
+	if a.FinanceAssetRef != nil && *a.FinanceAssetRef != "" {
+		s.describeForStores(ctx, a, data)
 	}
 	s.bus.Publish(ctx, eventType, data, a.Tag)
 }

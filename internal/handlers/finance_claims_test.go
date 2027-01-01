@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"iag-mes/backend/internal/clients"
 	"iag-mes/backend/internal/config"
@@ -240,7 +242,7 @@ func TestFinanceHearsOfAMachineCommissionedBeforeItsClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	for tag, attrs := range map[string]map[string]any{
-		"CM-" + sfx: {"commissionedOn": "2026-12-30", "commissioningWO": "WO-9"},
+		"CM-" + sfx: {"commissionedOn": "2026-12-30", "commissioningWO": "WO-9", "manufacturer": "Probat", "serialNumber": "S1"},
 		"NC-" + sfx: nil,
 	} {
 		if _, err := st.CreateAsset(ctx, sec.ID, store.Asset{Tag: tag, Name: "M", Category: "Other", Attrs: attrs}); err != nil {
@@ -269,6 +271,25 @@ func TestFinanceHearsOfAMachineCommissionedBeforeItsClaim(t *testing.T) {
 	}
 	if want := "CM-" + sfx + "|ME-CM-" + sfx + "|2026-12-30|WO-9"; got != want {
 		t.Fatalf("told Finance %q, want %q", got, want)
+	}
+
+	// Stores hears of both, and of neither before the claim.
+	rows, err := pool.Query(ctx, `
+		SELECT concat_ws('|', event_type, payload#>>'{data,tag}', payload#>>'{data,finance_asset_ref}', payload#>>'{data,maker}', payload#>>'{data,serial_no}', payload#>>'{data,place}')
+		FROM mes_event_outbox WHERE event_type IN ($1, $2) AND event_key LIKE '%' || $3 ORDER BY event_type, event_key`, events.TypeAssetCreated, events.TypeAssetUpdated, sfx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{
+		"mes.asset.created|CM-" + sfx, "mes.asset.created|NC-" + sfx,
+		"mes.asset.updated|CM-" + sfx + "|ME-CM-" + sfx + "|Probat|S1|R, F",
+		"mes.asset.updated|NC-" + sfx + "|ME-NC-" + sfx + "|R, F",
+	}; !slices.Equal(said, want) {
+		t.Fatalf("told Stores %q, want %q", said, want)
 	}
 }
 

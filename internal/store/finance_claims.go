@@ -260,6 +260,8 @@ func (s *Store) ConfirmFinanceClaim(ctx context.Context, id uuid.UUID, actor str
 	if err != nil {
 		return nil, err
 	}
+	// Stores lists the machine from this.
+	s.publishAsset(ctx, events.TypeAssetUpdated, m)
 	on, _ := m.Attrs["commissionedOn"].(string)
 	if on = strings.TrimSpace(on); on != "" && s.bus != nil {
 		job, _ := m.Attrs["commissioningWO"].(string)
