@@ -24,6 +24,11 @@ func TestDeleteRoutesAreRegistered(t *testing.T) {
 
 	for _, want := range []string{
 		"DELETE /api/v1/assets/:tag",
+		"POST /api/v1/assets/:tag/removal",
+		"GET /api/v1/machine-removals",
+		"POST /api/v1/machine-removals/:id/approve",
+		"POST /api/v1/machine-removals/:id/refuse",
+		"DELETE /api/v1/machine-removals/:id",
 		"DELETE /api/v1/plants/:code",
 		"DELETE /api/v1/plants/:code/sections/:section",
 		"DELETE /api/v1/work-orders/:num",

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 
@@ -57,12 +58,28 @@ func newMachine(t *testing.T, s *Store, ctx context.Context) string {
 	return tag
 }
 
+var asks, decides = Person{"Okello", "u-asks"}, Person{"Nakato", "u-decides"}
+
+// removeMachine asks for a machine to go and approves it, and fails unless it
+// was deleted.
+func removeMachine(ctx context.Context, s *Store, tag string) error {
+	r, err := s.RequestMachineRemoval(ctx, tag, "Registered by mistake", asks)
+	if err != nil {
+		return err
+	}
+	done, err := s.DecideMachineRemoval(ctx, r.ID, true, "", decides)
+	if err == nil && done.Outcome != "deleted" {
+		err = fmt.Errorf("%w: %s was kept", ErrConflict, tag)
+	}
+	return err
+}
+
 // A machine nothing refers to is a mistake, and a mistake can be deleted.
 func TestDeleteAssetRemovesAMachineWithNoHistory(t *testing.T) {
 	s, ctx := assetDeletePool(t)
 	tag := newMachine(t, s, ctx)
 
-	if err := s.DeleteAsset(ctx, tag); err != nil {
+	if err := removeMachine(ctx, s, tag); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if _, err := s.GetAssetByTag(ctx, tag); err == nil {
@@ -95,7 +112,7 @@ func TestDeleteAssetRefusesWhenHistoryWouldBeOrphaned(t *testing.T) {
 			t.Fatalf("%s seed: %v", table, err)
 		}
 
-		err = s.DeleteAsset(ctx, tag)
+		err = removeMachine(ctx, s, tag)
 		if !errors.Is(err, ErrConflict) {
 			t.Fatalf("%s: want ErrConflict, got %v", table, err)
 		}
@@ -112,11 +129,8 @@ func TestDeleteAssetRefusesWhenHistoryWouldBeOrphaned(t *testing.T) {
 
 func TestDeleteAssetUnknownTag(t *testing.T) {
 	s, ctx := assetDeletePool(t)
-	if err := s.DeleteAsset(ctx, "NO-SUCH-TAG-"+uuid.NewString()[:6]); !errors.Is(err, ErrNotFound) {
+	if err := removeMachine(ctx, s, "NO-SUCH-TAG-"+uuid.NewString()[:6]); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("want ErrNotFound, got %v", err)
-	}
-	if err := s.DeleteAsset(ctx, "   "); !errors.Is(err, ErrBadInput) {
-		t.Fatalf("blank tag: want ErrBadInput, got %v", err)
 	}
 }
 
@@ -207,7 +221,7 @@ func TestDeleteSection(t *testing.T) {
 	if err := s.DeleteSection(ctx, plant, section); !errors.Is(err, ErrConflict) {
 		t.Fatalf("shop floor with a machine: want ErrConflict, got %v", err)
 	}
-	if err := s.DeleteAsset(ctx, tag); err != nil {
+	if err := removeMachine(ctx, s, tag); err != nil {
 		t.Fatalf("remove the machine: %v", err)
 	}
 	if err := s.DeleteSection(ctx, plant, section); err != nil {
@@ -234,7 +248,7 @@ func TestDeletePlant(t *testing.T) {
 	if err := s.DeletePlant(ctx, plant); !errors.Is(err, ErrConflict) {
 		t.Fatalf("factory with a shop floor: want ErrConflict, got %v", err)
 	}
-	if err := s.DeleteAsset(ctx, tag); err != nil {
+	if err := removeMachine(ctx, s, tag); err != nil {
 		t.Fatalf("machine: %v", err)
 	}
 	if err := s.DeleteSection(ctx, plant, section); err != nil {
@@ -305,7 +319,7 @@ func TestDeleteAssetAnnouncesTheDeletion(t *testing.T) {
 	}
 
 	tag := newMachine(t, s, ctx)
-	if err := s.DeleteAsset(ctx, tag); err != nil {
+	if err := removeMachine(ctx, s, tag); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if n := countFor(tag); n != 1 {
@@ -320,7 +334,7 @@ func TestDeleteAssetAnnouncesTheDeletion(t *testing.T) {
 		"WO-"+uuid.NewString()[:8], kept); err != nil {
 		t.Fatalf("work order: %v", err)
 	}
-	if err := s.DeleteAsset(ctx, kept); err == nil {
+	if err := removeMachine(ctx, s, kept); err == nil {
 		t.Fatal("expected the delete to be refused")
 	}
 	if n := countFor(kept); n != 0 {
@@ -469,7 +483,7 @@ func TestListEnergyReadingsFindsWhatDeleteNeeds(t *testing.T) {
 	}
 
 	// With its readings gone the machine can be removed, which is the point.
-	if err := s.DeleteAsset(ctx, tag); err != nil {
+	if err := removeMachine(ctx, s, tag); err != nil {
 		t.Fatalf("machine should delete once its readings are gone: %v", err)
 	}
 }

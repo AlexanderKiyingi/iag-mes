@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"iag-mes/backend/internal/events"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -540,6 +541,9 @@ func (s *Store) PatchAsset(ctx context.Context, tag string, patch AssetPatch) (*
 			return nil, fmt.Errorf("%w: suggest the Finance asset for a registered machine; Finance confirms it", ErrBadInput)
 		}
 	}
+	if patch.Status != nil && *patch.Status == "retired" && cur.Status != "retired" {
+		return nil, fmt.Errorf("%w: ask for the machine to be removed; it is retired once a second person approves", ErrConflict)
+	}
 	if patch.Name != nil {
 		cur.Name = *patch.Name
 	}
@@ -702,111 +706,39 @@ var assetHistoryTables = []struct{ table, label string }{
 	{"mes_ai_recommendations", "recommendations"},
 }
 
-// DeleteAsset removes a machine that has no history.
+// assetHistory names what has been recorded on a machine.
 //
-// Deletion is for a machine that should never have existed -- a mistyped tag, a
-// row a probe left behind. A machine that has actually run is retired instead
-// (status `retired`, migration 012), because deleting it would silently orphan
-// the work orders, downtime and telemetry that refer to it by tag.
-//
-// The references are counted before the DELETE and named in the refusal, so a
-// caller is told what is holding the machine rather than being told no.
-func (s *Store) DeleteAsset(ctx context.Context, tag string) error {
-	tag = strings.TrimSpace(tag)
-	if tag == "" {
-		return ErrBadInput
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-
-	// Lock the row so a concurrent write cannot attach history between the
-	// count below and the DELETE.
-	var id uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT id FROM mes_assets WHERE tag = $1 FOR UPDATE`, tag).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	// The row lock above also holds off a line being saved with this machine.
-	line, err := s.machineLine(ctx, tag)
-	if err != nil {
-		return err
-	}
-	if line != "" {
-		return fmt.Errorf("%w: %s is on %s. Take it off the line first", ErrConflict, tag, line)
-	}
-	// Read the machine while it still exists: the deletion is announced so
-	// iag-production can drop its projected row, and the announcement carries
-	// the same shape as created and updated.
-	gone, err := s.GetAssetByTag(ctx, tag)
-	if err != nil {
-		return err
-	}
-
-	// Which of those tables this deployment actually has, asked once and up
-	// front. Querying a missing table inside the transaction aborts it, and
-	// every statement after that fails with 25P02 -- so the absent ones have to
-	// be filtered out before the counting starts, not recovered from after.
+// Almost every table names a machine by its tag with no foreign key, so a
+// delete would leave those rows pointing at nothing. Tables this deployment
+// does not have are left out first: querying one would abort the transaction.
+func assetHistory(ctx context.Context, tx pgx.Tx, tag string) ([]string, error) {
 	names := make([]string, 0, len(assetHistoryTables))
 	for _, t := range assetHistoryTables {
 		names = append(names, t.table)
 	}
-	present := map[string]bool{}
 	rows, err := tx.Query(ctx, `
 		SELECT table_name FROM information_schema.tables
 		WHERE table_schema = current_schema() AND table_name = ANY($1)`, names)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			return err
-		}
-		present[name] = true
+	present, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	seen := map[string]bool{}
 	var holding []string
 	for _, t := range assetHistoryTables {
-		if !present[t.table] {
+		if !slices.Contains(present, t.table) || slices.Contains(holding, t.label) {
 			continue
 		}
-		var n int
+		var used bool
 		// The table name is from the constant list above, never caller input.
-		if err := tx.QueryRow(ctx,
-			`SELECT COUNT(*)::int FROM `+t.table+` WHERE asset_tag = $1`, tag).Scan(&n); err != nil {
-			return err
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+t.table+` WHERE asset_tag = $1)`, tag).Scan(&used); err != nil {
+			return nil, err
 		}
-		if n > 0 && !seen[t.label] {
-			seen[t.label] = true
+		if used {
 			holding = append(holding, t.label)
 		}
 	}
-	if len(holding) > 0 {
-		return fmt.Errorf("machine %s still has %s — retire it instead of deleting it: %w",
-			tag, strings.Join(holding, ", "), ErrConflict)
-	}
-
-	if _, err := tx.Exec(ctx, `DELETE FROM mes_assets WHERE id = $1`, id); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	// After the commit, as the other asset events are: a consumer that reacts
-	// to a deletion that was then rolled back would drop a row that still
-	// exists here.
-	s.publishAsset(ctx, events.TypeAssetDeleted, gone)
-	return nil
+	return holding, nil
 }

@@ -216,7 +216,8 @@ func (s *Store) CreatePMSchedule(ctx context.Context, sch PMSchedule) (*PMSchedu
 func (s *Store) SyncPMScheduleStatuses(ctx context.Context) (overdue int, err error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE mes_pm_schedules SET status = 'overdue', updated_at = NOW()
-		WHERE status = 'scheduled' AND next_due_at < NOW()`)
+		WHERE status = 'scheduled' AND next_due_at < NOW()
+		  AND asset_tag NOT IN (SELECT tag FROM mes_assets WHERE status = 'retired')`)
 	if err != nil {
 		return 0, err
 	}

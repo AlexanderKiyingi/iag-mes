@@ -81,4 +81,19 @@ func TestPMSyncRaisesWorkByRunningHours(t *testing.T) {
 	if count != 1 || again != 1 {
 		t.Fatalf("one work order per due schedule: %d then %d", count, again)
 	}
+
+	// A retired machine has no servicing due.
+	if _, err := pool.Exec(ctx, `UPDATE mes_work_orders SET status = 'completed' WHERE pm_schedule_id = $1`, sch.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE mes_assets SET status = 'retired' WHERE tag = $1`, tag); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := SyncPreventiveMaintenance(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM mes_work_orders WHERE pm_schedule_id = $1`, sch.ID).Scan(&again)
+	if again != 1 {
+		t.Fatalf("a retired machine was sent for service: %d", again)
+	}
 }

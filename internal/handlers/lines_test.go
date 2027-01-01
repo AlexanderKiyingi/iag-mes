@@ -131,7 +131,7 @@ func TestLines(t *testing.T) {
 	call(save, prod.Code, in, 409, "somebody else")
 
 	// The register keeps lines whole.
-	if err := st.DeleteAsset(ctx, rst1); err == nil || !strings.Contains(err.Error(), "Roast and grind") {
+	if _, err := st.RequestMachineRemoval(ctx, rst1, "Sold", store.Person{Name: "A", ID: "a"}); err == nil || !strings.Contains(err.Error(), "Roast and grind") {
 		t.Fatalf("deleted a machine on a line: %v", err)
 	}
 	to := floor[other]
