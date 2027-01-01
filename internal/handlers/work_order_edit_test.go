@@ -67,6 +67,23 @@ func TestWorkOrderEditsOverHTTP(t *testing.T) {
 		return out
 	}
 
+	// A reported problem is decided with its plan, as the form sends it.
+	r.POST("/fault-reports", api.CreateFaultReport)
+	r.POST("/fault-reports/:id/convert", api.ConvertFaultReport)
+	limit := 500000.0
+	if _, err := st.UpdatePlant(ctx, "he-"+sfx, store.PlantPatch{ApprovalThreshold: &limit}); err != nil {
+		t.Fatal(err)
+	}
+	report := call("POST", "/fault-reports", `{"asset_tag":"`+tag+`","title":"Belt","attachments":[{"id":"ph","name":"a.jpg"}]}`, 201)
+	convert := "/fault-reports/" + report["id"].(string) + "/convert"
+	call("POST", convert, `{"attrs":{"approval":{"state":"approved"}}}`, 400)
+	decided := call("POST", convert, `{"title":"Change it","wo_type":"corrective","due_at":"2027-01-05T00:00:00Z","attrs":{"estimatedCost":"600000","safety":"Hot"}}`, 201)
+	wo := decided["work_order"].(map[string]any)
+	got := wo["attrs"].(map[string]any)
+	if wo["wo_type"] != "corrective" || got["safety"] != "Hot" || got["attachments"] == nil || got["approval"].(map[string]any)["state"] != "pending" {
+		t.Fatalf("decided: %v", wo)
+	}
+
 	job := `{"title":"Job","asset_tag":"` + tag + `","wo_type":"inspection"`
 	call(http.MethodPost, "/work-orders", job+`,"status":"completed"}`, http.StatusBadRequest)
 	call(http.MethodPost, "/work-orders", job+`,"attrs":{"approval":{"state":"approved"}}}`, http.StatusBadRequest)
