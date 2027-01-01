@@ -63,6 +63,11 @@ func (a *API) ConvertFaultReport(c *gin.Context) {
 		writeStoreError(c, err)
 		return
 	}
+	// A report added to an open job does not ask again for that job's approval.
+	if appr, _ := wo.Attrs["approval"].(map[string]any); in.WorkOrder == "" && appr != nil && appr["state"] == "pending" {
+		actor := appmw.ActorName(c)
+		a.askForApproval(c.Request.Context(), wo, actor, "Raised from a reported problem by "+actor)
+	}
 	c.JSON(http.StatusCreated, gin.H{"work_order": wo, "report": report})
 }
 
