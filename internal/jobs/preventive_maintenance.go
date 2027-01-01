@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"iag-mes/backend/internal/store"
@@ -38,6 +39,11 @@ func syncPreventiveMaintenance(ctx context.Context, st *store.Store) (created in
 	if err != nil {
 		return 0, overdue, err
 	}
+	retired, err := st.RetiredMachines(ctx)
+	if err != nil {
+		return 0, overdue, err
+	}
+	schedules = slices.DeleteFunc(schedules, func(sch store.PMSchedule) bool { return retired[sch.AssetTag] })
 	now := time.Now().UTC()
 	for _, sch := range schedules {
 		if sch.NextDueAt.After(now.Add(24 * time.Hour)) && sch.Status != "overdue" {

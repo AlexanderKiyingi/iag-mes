@@ -99,9 +99,12 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.GET("/finance-claims", appmw.RequireHolder(FinanceClaimPermissions...), api.FinanceClaims)
 		v1.POST("/finance-claims/:id/confirm", appmw.RequireHolder(FinanceClaimPermissions...), api.ConfirmFinanceClaim)
 		v1.POST("/finance-claims/:id/refuse", appmw.RequireHolder(FinanceClaimPermissions...), api.RefuseFinanceClaim)
-		// Same permission as the patch: deleting a machine with no history is a
-		// correction, not a wider power, and a new permission code would have to
-		// be seeded in iag-authentication before anyone held it.
+		// A machine leaves the register only when a second person approves.
+		v1.POST("/assets/:tag/removal", appmw.RequirePermission("mes.change_asset"), api.RequestMachineRemoval)
+		v1.GET("/machine-removals", appmw.RequirePermission("mes.view_asset"), api.MachineRemovals)
+		v1.POST("/machine-removals/:id/approve", appmw.RequireHolder(RemovalDecidePermission), api.decideRemoval(true))
+		v1.POST("/machine-removals/:id/refuse", appmw.RequireHolder(RemovalDecidePermission), api.decideRemoval(false))
+		v1.DELETE("/machine-removals/:id", appmw.RequirePermission("mes.change_asset"), api.WithdrawMachineRemoval)
 		v1.DELETE("/assets/:tag", appmw.RequirePermission("mes.change_asset"), api.DeleteAsset)
 		// Removing a shop floor with no machines, or a factory holding nothing.
 		// The store has had DeleteSection and DeletePlant since #21; these are

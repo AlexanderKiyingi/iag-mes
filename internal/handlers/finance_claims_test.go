@@ -187,14 +187,14 @@ func TestARetiredMachineIsNotClaimed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tag, retired := "RT-"+sfx, "retired"
+	tag := "RT-" + sfx
 	if _, err := st.CreateAsset(ctx, sec.ID, store.Asset{Tag: tag, Name: "Old", Category: "Other"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SuggestFinanceAsset(ctx, tag, "ME-"+sfx, "OLD", "x"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.PatchAsset(ctx, tag, store.AssetPatch{Status: &retired}); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE mes_assets SET status = 'retired' WHERE tag = $1`, tag); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SuggestFinanceAsset(ctx, tag, "ME-"+sfx, "OLD", "x"); err == nil || !strings.Contains(err.Error(), "retired") {
@@ -208,10 +208,6 @@ func TestARetiredMachineIsNotClaimed(t *testing.T) {
 		if m.Tag == tag {
 			t.Fatal("a retired machine is offered to Finance")
 		}
-	}
-	// Never run, so it can still be deleted, suggestion and all.
-	if err := st.DeleteAsset(ctx, tag); err != nil {
-		t.Fatalf("delete: %v", err)
 	}
 }
 
