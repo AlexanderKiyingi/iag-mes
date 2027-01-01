@@ -1,6 +1,6 @@
 -- 037: why a maintenance request is raised, picked from a list with a code.
--- The list is the app's to change in Settings; what is here is a start, in the
--- same words a job card's problem uses. A reason is switched off, not deleted,
+-- The list is the app's to change in Settings; what is here is a start, broad
+-- enough for any machine. The exact fault is the job card's to say. A reason is switched off, not deleted,
 -- and its code never changes, because requests keep both.
 -- On a fault report and its work order: attrs.reason_code and attrs.reason.
 CREATE TABLE IF NOT EXISTS mes_request_reasons (
@@ -14,19 +14,13 @@ CREATE TABLE IF NOT EXISTS mes_request_reasons (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS mes_request_reasons_label_key ON mes_request_reasons (lower(btrim(label)));
 INSERT INTO mes_request_reasons (code, label, sort) VALUES
-    ('BRG', 'Bearing failure', 10),
-    ('BLT', 'Belt or chain failure', 20),
-    ('ELE', 'Electrical fault', 30),
-    ('MOT', 'Motor failure', 40),
-    ('HOT', 'Overheating', 50),
-    ('VIB', 'Abnormal vibration or noise', 60),
-    ('LEK', 'Leak', 70),
-    ('JAM', 'Blockage or jam', 80),
-    ('WRN', 'Worn or broken part', 90),
-    ('ALN', 'Misalignment', 100),
-    ('SEN', 'Sensor or control fault', 110),
-    ('STR', 'Structural damage', 120),
-    ('SVC', 'Service or lubrication due', 130),
-    ('SAF', 'Safety concern', 140),
+    ('MEC', 'Mechanical fault', 10),
+    ('ELE', 'Electrical fault', 20),
+    ('CTL', 'Control or sensor fault', 30),
+    ('FLO', 'Blockage or leak', 40),
+    ('RUN', 'Running abnormally (heat, noise, vibration)', 50),
+    ('QUA', 'Poor output or quality', 60),
+    ('SVC', 'Service or lubrication due', 70),
+    ('SAF', 'Safety concern', 80),
     ('OTH', 'Other', 900)
 ON CONFLICT DO NOTHING;

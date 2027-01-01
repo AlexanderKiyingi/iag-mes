@@ -75,7 +75,7 @@ func TestRequestReasons(t *testing.T) {
 			t.Fatal("reasons in use come first")
 		}
 	}
-	if !seen["BRG"] || !seen["OTH"] || !seen[code] {
+	if !seen["MEC"] || !seen["OTH"] || !seen[code] {
 		t.Fatalf("list: %v", seen)
 	}
 }
