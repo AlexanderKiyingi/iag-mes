@@ -156,6 +156,11 @@ func main() {
 	if bus.Enabled() {
 		pub := outbox.NewPublisher(outboxStore, bus)
 		go pub.Run(ctx)
+		go func() {
+			if err := st.PublishLineMachines(ctx); err != nil {
+				log.Printf("mes: machines on lines not announced: %v", err)
+			}
+		}()
 	}
 
 	// Preventive maintenance has to run somewhere. It lived only in the

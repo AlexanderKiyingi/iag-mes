@@ -550,6 +550,13 @@ func (s *Store) publishAsset(ctx context.Context, eventType string, a *Asset) {
 		"capacity_unit": a.CapacityUnit,
 		"timestamp":     time.Now().UTC().Format(time.RFC3339),
 	}
+	// Production plans shifts and targets per line, so it is told which one the
+	// machine is on. Left out when it can't be read: empty means "on no line".
+	if line, err := s.machineLineCode(ctx, a.Tag); err == nil {
+		data["line_code"] = line
+	} else {
+		slog.Warn("machine line not read, left out of event", "tag", a.Tag, "type", eventType, "err", err)
+	}
 	if a.Capacity != nil {
 		data["capacity"] = *a.Capacity
 	}

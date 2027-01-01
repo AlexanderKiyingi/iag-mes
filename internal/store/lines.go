@@ -7,12 +7,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"iag-mes/backend/internal/events"
 )
 
 // LineKinds and LineStatuses are the values mes_lines accepts.
@@ -376,7 +379,58 @@ func (s *Store) SaveLine(ctx context.Context, code string, in LineInput, actor s
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
+	for _, st := range in.Steps {
+		for _, tag := range st.Machines {
+			if had[tag] {
+				delete(had, tag) // it was on this line already
+			} else {
+				s.publishMachine(ctx, tag)
+			}
+		}
+	}
+	for tag := range had {
+		s.publishMachine(ctx, tag)
+	}
 	return s.GetLine(ctx, code)
+}
+
+// publishMachine sends the machine as it is now, its line included.
+func (s *Store) publishMachine(ctx context.Context, tag string) {
+	if s.bus == nil {
+		return
+	}
+	a, err := s.GetAssetByTag(ctx, tag)
+	if err != nil {
+		slog.Warn("machine not announced after its line changed", "tag", tag, "err", err)
+		return
+	}
+	s.publishAsset(ctx, events.TypeAssetUpdated, a)
+}
+
+// PublishLineMachines announces every machine on a line. Run on boot, so a
+// reader that started listening later, or missed an event, catches up.
+func (s *Store) PublishLineMachines(ctx context.Context) error {
+	rows, err := s.pool.Query(ctx, `SELECT a.tag FROM mes_line_machines m JOIN mes_assets a ON a.id = m.machine_id ORDER BY a.tag`)
+	if err != nil {
+		return err
+	}
+	tags, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, tag := range tags {
+		s.publishMachine(ctx, tag)
+	}
+	return nil
+}
+
+// machineLineCode is the number of the line a machine is on, or "".
+func (s *Store) machineLineCode(ctx context.Context, tag string) (string, error) {
+	var code string
+	err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(max(l.code), '') FROM mes_line_machines m JOIN mes_assets a ON a.id = m.machine_id
+		JOIN mes_line_steps st ON st.id = m.step_id JOIN mes_lines l ON l.id = st.line_id WHERE a.tag = $1`, tag).Scan(&code)
+	return code, err
 }
 
 func putOnStep(ctx context.Context, tx pgx.Tx, stepID, plantID uuid.UUID, tag string, had bool) error {
@@ -462,7 +516,15 @@ func (s *Store) DeleteLine(ctx context.Context, code, actor string) error {
 	if err == nil && done.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	for _, st := range l.Steps {
+		for _, m := range st.Machines {
+			s.publishMachine(ctx, m.Tag)
+		}
+	}
+	return nil
 }
 
 // machineLine names the line a machine is on, or "".
