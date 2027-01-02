@@ -24,7 +24,7 @@ import (
 var errUnchanged = errors.New("unchanged")
 
 // DecisionAttrs are written only by the routes that check who may write them.
-var DecisionAttrs = []string{"approval", "signoff", "handover", "failure", "checklist_results", "service_skipped", "received", "sent_back"}
+var DecisionAttrs = []string{"approval", "signoff", "handover", "failure", "checklist_results", "service_skipped", "received", "sent_back", "includes"}
 
 // CheckDecisionAttrs refuses an edit that changes a decision. Sending the
 // stored value back unchanged is allowed.
@@ -126,6 +126,11 @@ func (s *Store) updateWorkOrder(ctx context.Context, num string, build func(*Wor
 		}
 	}
 
+	if patch.inTx != nil {
+		if err := patch.inTx(ctx, tx, wo); err != nil {
+			return nil, err
+		}
+	}
 	attrs, _ := json.Marshal(wo.Attrs)
 	wo, err = scanWorkOrderRow(tx.QueryRow(ctx, `
 		UPDATE mes_work_orders
@@ -140,7 +145,10 @@ func (s *Store) updateWorkOrder(ctx context.Context, num string, build func(*Wor
 	if completing {
 		if scheduleID != nil && !doneBefore {
 			skipped, _ := wo.Attrs["service_skipped"].(bool)
-			if err := advanceSchedule(ctx, tx, *scheduleID, skipped); err != nil {
+			if err := advanceSchedule(ctx, tx, *scheduleID, skipped, false); err != nil {
+				return nil, err
+			}
+			if err := advanceIncluded(ctx, tx, wo, *scheduleID); err != nil {
 				return nil, err
 			}
 		}

@@ -186,16 +186,9 @@ func goesTo(attrs ...map[string]any) (team, person string) {
 	return "", ""
 }
 
-// raiseServiceJob writes the job. `by` is nil when the hourly check raises it.
-// The schedule's row is locked while it looks for an open job, so two people,
-// or a person and the hourly check, never raise the same service twice.
-func (s *Store) raiseServiceJob(ctx context.Context, sch PMSchedule, tpl PMTemplate, due time.Time, by *ServiceJob, actor string) (*WorkOrder, error) {
-	priority := "medium"
-	attrs := map[string]any{
-		"checklist":   tpl.Checklist,
-		"pm_template": tpl.Code,
-		"pm_schedule": sch.Num,
-	}
+// procedureAttrs is what a job takes from its procedure.
+func procedureAttrs(tpl PMTemplate) map[string]any {
+	attrs := map[string]any{"checklist": tpl.Checklist, "pm_template": tpl.Code}
 	for from, to := range map[string]string{"notes": "description", "safety": "safety"} {
 		if v, _ := tpl.Attrs[from].(string); strings.TrimSpace(v) != "" {
 			attrs[to] = v
@@ -214,6 +207,18 @@ func (s *Store) raiseServiceJob(ctx context.Context, sch PMSchedule, tpl PMTempl
 		attrs["parts_planned"] = parts
 		attrs["partsRequired"] = partsLine(parts)
 	}
+	return attrs
+}
+
+// raiseServiceJob writes the job. `by` is nil when the hourly check raises it.
+// The schedule's row is locked while it looks for an open job, so two people,
+// or a person and the hourly check, never raise the same service twice. Smaller
+// services the procedure takes in are done in the same job
+// (services_together.go).
+func (s *Store) raiseServiceJob(ctx context.Context, sch PMSchedule, tpl PMTemplate, due time.Time, by *ServiceJob, actor string) (*WorkOrder, error) {
+	priority := "medium"
+	attrs := map[string]any{}
+	extra := ""
 	team, person := goesTo(sch.Attrs, tpl.Attrs)
 	if by == nil {
 		attrs["auto_generated"] = true
@@ -232,12 +237,7 @@ func (s *Store) raiseServiceJob(ctx context.Context, sch PMSchedule, tpl PMTempl
 		if by.TeamID != "" || by.Assignee != "" {
 			team, person = goesTo(map[string]any{"team_id": by.TeamID, "assignee": by.Assignee})
 		}
-		if note := strings.TrimSpace(by.Description); note != "" {
-			if had, _ := attrs["description"].(string); had != "" {
-				note = had + "\n" + note
-			}
-			attrs["description"] = note
-		}
+		extra = strings.TrimSpace(by.Description)
 	}
 	if team != "" {
 		attrs["team_id"] = team
@@ -259,26 +259,54 @@ func (s *Store) raiseServiceJob(ctx context.Context, sch PMSchedule, tpl PMTempl
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(attrs)
+	// The smaller services this one takes in, and their schedules here.
+	all, err := s.ListPMTemplates(ctx)
 	if err != nil {
 		return nil, err
+	}
+	inner := byCode(all).takenIn(tpl)
+	smaller, err := s.innerSchedules(ctx, sch.AssetTag, inner)
+	if err != nil {
+		return nil, err
+	}
+	ids := []uuid.UUID{sch.ID}
+	for _, x := range smaller {
+		ids = append(ids, x.ID)
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM mes_pm_schedules WHERE id = $1 FOR UPDATE`, sch.ID); err != nil {
+	if err := lockSchedules(ctx, tx, ids); err != nil {
 		return nil, err
 	}
-	var open string
-	err = tx.QueryRow(ctx, `
-		SELECT num FROM mes_work_orders WHERE pm_schedule_id = $1 AND status NOT IN ('completed', 'cancelled')
-		ORDER BY created_at DESC LIMIT 1`, sch.ID).Scan(&open)
-	if err == nil {
+	open, err := openServiceJob(ctx, tx, sch.ID)
+	if err != nil {
+		return nil, err
+	}
+	if open != "" {
 		return nil, fmt.Errorf("%w: %s is already open for this service", ErrConflict, open)
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	does, included, err := takeIn(ctx, tx, inner, smaller)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range procedureAttrs(withIncluded(tpl, does)) {
+		attrs[k] = v
+	}
+	attrs["pm_schedule"] = sch.Num
+	if len(included) > 0 {
+		attrs["includes"] = included
+	}
+	if extra != "" {
+		if had := text(attrs["description"]); had != "" {
+			extra = had + "\n" + extra
+		}
+		attrs["description"] = extra
+	}
+	raw, err := json.Marshal(attrs)
+	if err != nil {
 		return nil, err
 	}
 	wo, err := scanWorkOrderRow(tx.QueryRow(ctx, `

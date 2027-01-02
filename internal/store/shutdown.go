@@ -550,10 +550,10 @@ func (s *Store) SetShutdownJobs(ctx context.Context, code string, in ShutdownJob
 		if !slices.Contains(sd.Machines, sch.AssetTag) {
 			return nil, fmt.Errorf("%w: that schedule is on %s, which this shutdown does not stop", ErrBadInput, sch.AssetTag)
 		}
-		var open string
-		_ = s.pool.QueryRow(ctx, `
-			SELECT num FROM mes_work_orders WHERE pm_schedule_id = $1 AND status NOT IN ('completed', 'cancelled')
-			 ORDER BY created_at DESC LIMIT 1`, id).Scan(&open)
+		open, err := openServiceJob(ctx, s.pool, id)
+		if err != nil {
+			return nil, err
+		}
 		if open == "" {
 			tpl, err := s.GetPMTemplate(ctx, sch.TemplateID)
 			if err != nil {

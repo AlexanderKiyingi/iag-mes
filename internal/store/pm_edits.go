@@ -41,6 +41,9 @@ func (s *Store) PatchPMTemplate(ctx context.Context, id uuid.UUID, patch PMTempl
 		if err := NormalizeTemplateParts(patch.Attrs); err != nil {
 			return nil, err
 		}
+		if err := normalizeIncludes(patch.Attrs); err != nil {
+			return nil, err
+		}
 		if err := s.ResolveTeam(ctx, patch.Attrs); err != nil {
 			return nil, err
 		}
@@ -95,6 +98,9 @@ func (s *Store) PatchPMTemplate(ctx context.Context, id uuid.UUID, patch PMTempl
 		if err := checkTemplateChange(ctx, tx, t); err != nil {
 			return nil, err
 		}
+	}
+	if err := checkIncludes(ctx, tx, t); err != nil {
+		return nil, err
 	}
 	checklist, _ = json.Marshal(t.Checklist)
 	attrs, _ = json.Marshal(t.Attrs)

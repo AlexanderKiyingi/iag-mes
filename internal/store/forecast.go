@@ -16,6 +16,9 @@ package store
 // day it falls due. A template with attrs.fixed_dates keeps its calendar
 // whenever the job is actually done (advanceSchedule), so its
 // dates hold; one without drifts by however late each job is finished.
+//
+// A service a bigger one takes in is left out on the days it is done in that
+// one's job, which carries its parts and hours (services_together.go).
 
 import (
 	"context"
@@ -94,14 +97,33 @@ type projection struct {
 // hours), and hoursFirst the date the current hours interval runs out.
 func projectSchedule(next time.Time, intervalDays int, fixed bool, hoursFirst time.Time, daysPerHoursInterval float64,
 	now, from, to time.Time) []projection {
+	out, _ := projectTogether(next, intervalDays, fixed, hoursFirst, daysPerHoursInterval, nil, now, from, to)
+	return out
+}
+
+// biggerJob is a date a bigger service takes this one in, and how long this
+// one waits for it.
+type biggerJob struct {
+	At   time.Time
+	Join time.Duration
+}
+
+// projectTogether is projectSchedule for a service that bigger ones take in:
+// `bigger`, in date order, are their jobs. It is done in those instead of on
+// its own date, so they are not in the list. The second result is every date
+// of its own, before `from` as well.
+func projectTogether(next time.Time, intervalDays int, fixed bool, hoursFirst time.Time, daysPerHoursInterval float64,
+	bigger []biggerJob, now, from, to time.Time) ([]projection, []time.Time) {
 	byDays := intervalDays > 0
 	byHours := daysPerHoursInterval > 0
 	if !byDays && !byHours {
-		return nil
+		return nil, nil
 	}
 	out := []projection{}
+	all := []time.Time{}
 	dayDue := next
 	hourDue := hoursFirst
+	first := true
 	for i := 0; i < maxOccurrences; i++ {
 		var at time.Time
 		basis := "days"
@@ -116,10 +138,31 @@ func projectSchedule(next time.Time, intervalDays int, fixed bool, hoursFirst ti
 		default:
 			at, basis = hourDue, "hours"
 		}
+		waits := at
+		if waits.Before(now) {
+			waits = now
+		}
+		if len(bigger) > 0 && !bigger[0].At.After(waits.Add(bigger[0].Join)) {
+			done := bigger[0].At
+			if done.Before(now) {
+				done = now
+			}
+			bigger = bigger[1:]
+			if byDays {
+				dayDue = nextAfterBigger(dayDue, intervalDays, fixed, done)
+			}
+			if byHours {
+				hourDue = done.Add(time.Duration(daysPerHoursInterval * 24 * float64(time.Hour)))
+			}
+			first = false
+			continue
+		}
 		if at.After(to) {
 			break
 		}
-		overdue := i == 0 && at.Before(now)
+		overdue := first && at.Before(now)
+		first = false
+		all = append(all, at)
 		if !at.Before(from) || overdue {
 			out = append(out, projection{At: at, Basis: basis, Overdue: overdue})
 		}
@@ -143,7 +186,7 @@ func projectSchedule(next time.Time, intervalDays int, fixed bool, hoursFirst ti
 			hourDue = done.Add(time.Duration(daysPerHoursInterval * 24 * float64(time.Hour)))
 		}
 	}
-	return out
+	return out, all
 }
 
 // meterRate is a machine's running hours per day over the last 30 days, from
@@ -256,6 +299,22 @@ func (s *Store) MaintenanceForecast(ctx context.Context, from, to time.Time, pla
 
 	out := &Forecast{From: from.Format("2006-01-02"), To: to.Format("2006-01-02"), Items: []ForecastItem{}, Gaps: []ForecastGap{}}
 	rates := map[string]*float64{}
+	// Bigger services first: the smaller ones they take in follow their dates.
+	all := byCode(templates)
+	inner := map[uuid.UUID][]PMTemplate{}
+	for _, t := range templates {
+		inner[t.ID] = all.takenIn(t)
+	}
+	sort.SliceStable(schedules, func(i, j int) bool {
+		return len(inner[schedules[i].TemplateID]) > len(inner[schedules[j].TemplateID])
+	})
+	paused := map[string]bool{}
+	for _, sch := range schedules {
+		if sch.PausedAt != nil {
+			paused[sch.AssetTag+"|"+sch.TemplateID.String()] = true
+		}
+	}
+	bigger := map[string][]biggerJob{}
 	for _, sch := range schedules {
 		tpl, ok := tplByID[sch.TemplateID]
 		if !ok || sch.PausedAt != nil || IsCommissioningTemplate(tpl) {
@@ -300,8 +359,22 @@ func (s *Store) MaintenanceForecast(ctx context.Context, from, to time.Time, pla
 				daysPerInterval = interval / *rate
 			}
 		}
+		key := func(id uuid.UUID) string { return sch.AssetTag + "|" + id.String() }
+		jobs := bigger[key(tpl.ID)]
+		sort.Slice(jobs, func(i, j int) bool { return jobs[i].At.Before(jobs[j].At) })
+		dates, each := projectTogether(sch.NextDueAt.UTC(), tpl.IntervalDays, FixedDates(tpl), hoursFirst, daysPerInterval, jobs, now, from, to)
+		does := []PMTemplate{}
+		for _, t := range inner[tpl.ID] {
+			if paused[key(t.ID)] {
+				continue
+			}
+			does = append(does, t)
+			for _, at := range each {
+				bigger[key(t.ID)] = append(bigger[key(t.ID)], biggerJob{at, joinTime(tpl)})
+			}
+		}
+		tpl = withIncluded(tpl, does)
 		parts := TemplateParts(tpl)
-		dates := projectSchedule(sch.NextDueAt.UTC(), tpl.IntervalDays, FixedDates(tpl), hoursFirst, daysPerInterval, now, from, to)
 		for i, p := range dates {
 			item := ForecastItem{
 				ScheduleID:     sch.ID,

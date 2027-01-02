@@ -72,6 +72,8 @@ The API server also runs **in-process**: Kafka consumer (SCM/QC/warehouse events
 | Request reasons | `GET/POST /api/v1/request-reasons`, `PATCH /api/v1/request-reasons/:code`; `reason_code` on `POST /api/v1/fault-reports` |
 | Preventive maintenance | `GET/POST /api/v1/pm-templates`, `GET/POST /api/v1/pm-schedules` |
 | Raise a service now | `POST /api/v1/pm-schedules/:id/work-order` (`due_at`, `priority`, `team_id` or `assignee`, `description`, all optional); it is the schedule's own job, 409 while one is open |
+| Services that overlap | A procedure's `attrs.includes` lists smaller procedures (by number) it takes in, and `attrs.join_days` how long a smaller one waits for it. Its job carries their steps, parts and hours (`attrs.includes` on the job) and finishing it moves their schedules on too. `GET /api/v1/pm-schedules` says `done_with` on a schedule whose next service is done that way |
+| Repairs from failed checks | On a job card's `checklist`, `repair: "yes"` on a step marked `fail` raises a corrective work order when the card is sent; the step keeps its number as `repair_order`, and the repair has `attrs.found_on` |
 | Reliability / reports | `GET /api/v1/reliability/summary`, `GET /api/v1/shift-analysis`, `GET /api/v1/reports/library` |
 | Quality (read-model) | `GET /api/v1/quality/summary` |
 | Downtime | `GET/POST /api/v1/downtime-events`, `POST .../:id/end` |

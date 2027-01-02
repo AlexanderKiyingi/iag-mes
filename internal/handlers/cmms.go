@@ -257,6 +257,16 @@ func (a *API) ListPMSchedules(c *gin.Context) {
 		writeStoreError(c, err)
 		return
 	}
+	together, err := a.Store.ServicesDoneTogether(c.Request.Context())
+	if err != nil {
+		writeStoreError(c, err)
+		return
+	}
+	for i := range items {
+		if with, ok := together[items[i].ID]; ok {
+			items[i].DoneWith = &with
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
