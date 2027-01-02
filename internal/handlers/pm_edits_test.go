@@ -35,8 +35,8 @@ func patchWith(t *testing.T, handler func(*API, *gin.Context), id, body string) 
 
 const someID = "942a3319-eed3-4c3c-84c3-1814a613f3bf"
 
-func TestPatchPMTemplateRefusesANonPositiveInterval(t *testing.T) {
-	for _, body := range []string{`{"interval_days":0}`, `{"interval_days":-7}`, `{"interval_days":"0"}`} {
+func TestPatchPMTemplateRefusesANegativeInterval(t *testing.T) {
+	for _, body := range []string{`{"interval_days":-7}`, `{"interval_days":"-1"}`} {
 		w, reached := patchWith(t, (*API).PatchPMTemplate, someID, body)
 		if reached || w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "interval_days") {
 			t.Fatalf("%s: want 400 naming interval_days before the store, got %d %s (store reached: %v)", body, w.Code, w.Body.String(), reached)

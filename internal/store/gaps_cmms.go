@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,7 +56,7 @@ func (s *Store) StartWorkOrder(ctx context.Context, num string) (*WorkOrder, err
 
 // CreateWorkOrderFromPM raises a schedule's job, due when the schedule is.
 func (s *Store) CreateWorkOrderFromPM(ctx context.Context, sch PMSchedule, tpl PMTemplate) (*WorkOrder, error) {
-	return s.createWorkOrderFromPM(ctx, sch, tpl, sch.NextDueAt)
+	return s.raiseServiceJob(ctx, sch, tpl, sch.NextDueAt, nil, "")
 }
 
 // CreateWorkOrderFromMeter raises the job of a service due by running hours.
@@ -73,52 +74,10 @@ func (s *Store) CreateWorkOrderFromMeter(ctx context.Context, sch PMSchedule, tp
 			due = now.Add(time.Duration((m.IntervalHours - *m.UsedHours) / rate * 24 * float64(time.Hour)))
 		}
 	}
-	if sch.NextDueAt.Before(due) {
+	if !sch.NextDueAt.IsZero() && sch.NextDueAt.Before(due) {
 		due = sch.NextDueAt
 	}
-	return s.createWorkOrderFromPM(ctx, sch, tpl, due)
-}
-
-func (s *Store) createWorkOrderFromPM(ctx context.Context, sch PMSchedule, tpl PMTemplate, due time.Time) (*WorkOrder, error) {
-	num, err := s.NextWorkOrderNum(ctx)
-	if err != nil {
-		return nil, err
-	}
-	attrs := map[string]any{
-		"checklist":     tpl.Checklist,
-		"pm_template":   tpl.Code,
-		"auto_generated": true,
-	}
-	// The template's parts are the job's planned parts (planned_parts.go).
-	if parts := TemplateParts(tpl); len(parts) > 0 {
-		attrs["parts_planned"] = parts
-		attrs["partsRequired"] = partsLine(parts)
-	}
-	wo := WorkOrder{
-		Num:      num,
-		Title:    fmt.Sprintf("%s — %s", tpl.Name, sch.AssetTag),
-		AssetTag: sch.AssetTag,
-		WOType:   "preventive",
-		Priority: "medium",
-		Status:   "open",
-		DueAt:    &due,
-		Attrs:    attrs,
-	}
-	var attrsJSON []byte
-	attrsJSON, _ = json.Marshal(attrs)
-	var pmScheduleID = sch.ID
-	err = s.pool.QueryRow(ctx, `
-		INSERT INTO mes_work_orders (num, title, asset_tag, wo_type, priority, status, due_at, attrs, pm_schedule_id)
-		VALUES ($1,$2,$3,'preventive','medium','open',$4,$5::jsonb,$6)
-		RETURNING id, num, title, asset_tag, wo_type, priority, status, assignee, due_at, completed_at, attrs, created_at, updated_at`,
-		wo.Num, wo.Title, wo.AssetTag, wo.DueAt, attrsJSON, pmScheduleID).Scan(
-		&wo.ID, &wo.Num, &wo.Title, &wo.AssetTag, &wo.WOType, &wo.Priority, &wo.Status,
-		&wo.Assignee, &wo.DueAt, &wo.CompletedAt, &attrsJSON, &wo.CreatedAt, &wo.UpdatedAt)
-	if err != nil {
-		return nil, err
-	}
-	wo.Attrs = scanAttrs(attrsJSON)
-	return &wo, nil
+	return s.raiseServiceJob(ctx, sch, tpl, due, nil, "")
 }
 
 func (s *Store) HasOpenWorkOrderForPMSchedule(ctx context.Context, scheduleID uuid.UUID) (bool, error) {
@@ -136,12 +95,20 @@ func (s *Store) CreatePMTemplate(ctx context.Context, t PMTemplate) (*PMTemplate
 		if err := NormalizeTemplateParts(t.Attrs); err != nil {
 			return nil, err
 		}
+		if err := s.ResolveTeam(ctx, t.Attrs); err != nil {
+			return nil, err
+		}
+	}
+	t.Code, t.Name, t.AssetCategory = strings.TrimSpace(t.Code), strings.TrimSpace(t.Name), strings.TrimSpace(t.AssetCategory)
+	if err := checkTemplate(t); err != nil {
+		return nil, err
 	}
 	checklist, _ := json.Marshal(t.Checklist)
 	attrs, _ := json.Marshal(t.Attrs)
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO mes_pm_templates (code, name, asset_category, checklist, interval_days, attrs)
-		VALUES ($1,$2,$3,COALESCE($4::jsonb,'[]'),COALESCE(NULLIF($5,0),30),COALESCE($6::jsonb,'{}'))
+		VALUES (COALESCE(NULLIF($1,''), mes_next_num('PROC', 'mes_pm_template_num_seq')),$2,$3,
+		        COALESCE(NULLIF($4::jsonb,'null'),'[]'),$5,COALESCE(NULLIF($6::jsonb,'null'),'{}'))
 		RETURNING id, code, name, asset_category, checklist, interval_days, attrs`,
 		t.Code, t.Name, t.AssetCategory, checklist, t.IntervalDays, attrs).Scan(
 		&t.ID, &t.Code, &t.Name, &t.AssetCategory, &checklist, &t.IntervalDays, &attrs)
@@ -151,14 +118,6 @@ func (s *Store) CreatePMTemplate(ctx context.Context, t PMTemplate) (*PMTemplate
 	_ = json.Unmarshal(checklist, &t.Checklist)
 	t.Attrs = scanAttrs(attrs)
 	return &t, nil
-}
-
-func (s *Store) CreatePMSchedule(ctx context.Context, sch PMSchedule) (*PMSchedule, error) {
-	return scanPMSchedule(s.pool.QueryRow(ctx, `
-		INSERT INTO mes_pm_schedules (template_id, asset_tag, next_due_at, status)
-		VALUES ($1,$2,$3,COALESCE(NULLIF($4,''),'scheduled'))
-		RETURNING `+pmScheduleColumns,
-		sch.TemplateID, sch.AssetTag, sch.NextDueAt, sch.Status))
 }
 
 // SyncPMScheduleStatuses marks schedules overdue once their due day has ended
@@ -215,7 +174,7 @@ func (s *Store) GetPMTemplate(ctx context.Context, id uuid.UUID) (*PMTemplate, e
 // its date was already moved on when the job was cancelled, before it was
 // reopened and done after all.
 func advanceSchedule(ctx context.Context, tx pgx.Tx, scheduleID uuid.UUID, skipped bool) error {
-	var due time.Time
+	var due *time.Time // none for a service by running hours alone
 	var intervalDays int
 	var fixed bool
 	err := tx.QueryRow(ctx, `
@@ -227,9 +186,17 @@ func advanceSchedule(ctx context.Context, tx pgx.Tx, scheduleID uuid.UUID, skipp
 		return err
 	}
 	now := time.Now().UTC()
-	next := nextDueAfter(due, intervalDays, fixed, now)
-	if fixed && skipped && due.After(now) {
-		next = due
+	var next *time.Time
+	if intervalDays > 0 {
+		from := now
+		if due != nil {
+			from = *due
+		}
+		at := nextDueAfter(from, intervalDays, fixed, now)
+		if fixed && skipped && from.After(now) {
+			at = from
+		}
+		next = &at
 	}
 	_, err = tx.Exec(ctx, `
 		UPDATE mes_pm_schedules SET last_done_at=$2, next_due_at=$3, status='scheduled', updated_at=NOW()

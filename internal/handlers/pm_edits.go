@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	appmw "iag-mes/backend/internal/middleware"
 	"iag-mes/backend/internal/store"
 )
 
@@ -24,10 +25,10 @@ func (a *API) PatchPMTemplate(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	// interval_days drives next_due_at after every completion; zero or less
-	// would schedule the next service at or before the one just done.
-	if patch.IntervalDays != nil && *patch.IntervalDays <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "interval_days must be at least 1"})
+	// 0 is "by running hours alone"; the store refuses it on a procedure
+	// without them.
+	if patch.IntervalDays != nil && *patch.IntervalDays < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "interval_days can't be below 0"})
 		return
 	}
 	if patch.Name != nil && strings.TrimSpace(*patch.Name) == "" {
@@ -54,8 +55,8 @@ func (a *API) PatchPMSchedule(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if patch.NextDueAt == nil && patch.Paused == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "send next_due_at (RFC3339) or paused"})
+	if patch.NextDueAt == nil && patch.Paused == nil && len(patch.Attrs) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "send next_due_at (RFC3339), paused or attrs"})
 		return
 	}
 	item, err := a.Store.PatchPMSchedule(c.Request.Context(), id, patch)
@@ -64,4 +65,26 @@ func (a *API) PatchPMSchedule(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, item)
+}
+
+// RaiseServiceJob raises a schedule's next job now, as that schedule's job.
+func (a *API) RaiseServiceJob(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return
+	}
+	var body store.ServiceJob
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&body); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	item, err := a.Store.RaiseServiceJob(c.Request.Context(), id, body, appmw.ActorName(c))
+	if err != nil {
+		writeStoreError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, item)
 }

@@ -250,7 +250,7 @@ func (s *Store) skipService(ctx context.Context, scheduleID uuid.UUID, num strin
 		}
 		now := time.Now().UTC()
 		next := sch.NextDueAt
-		byDate := !next.After(now.Add(serviceLead))
+		byDate := !next.IsZero() && !next.After(now.Add(serviceLead))
 		if byDate {
 			next = nextDueAfter(next, tpl.IntervalDays, true, now)
 		}
@@ -267,8 +267,8 @@ func (s *Store) skipService(ctx context.Context, scheduleID uuid.UUID, num strin
 		}
 		if _, err := s.pool.Exec(ctx, `
 			UPDATE mes_pm_schedules
-			SET next_due_at = $2, skipped_at = COALESCE($3, skipped_at), status = 'scheduled', updated_at = NOW()
-			WHERE id = $1`, scheduleID, next, skippedAt); err != nil {
+			SET next_due_at = COALESCE($2, next_due_at), skipped_at = COALESCE($3, skipped_at), status = 'scheduled', updated_at = NOW()
+			WHERE id = $1`, scheduleID, nullTime(next), skippedAt); err != nil {
 			return err
 		}
 		_, err = s.pool.Exec(ctx, `
