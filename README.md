@@ -71,6 +71,7 @@ The API server also runs **in-process**: Kafka consumer (SCM/QC/warehouse events
 | Deciding a fault report | `POST /api/v1/fault-reports/:id/convert` takes `wo_type`, `attrs` (as on a work order), or `work_order` to add it to an open job; the factory's cost limit applies. `GET /api/v1/fault-reports` carries the job as `attrs.job` |
 | Request reasons | `GET/POST /api/v1/request-reasons`, `PATCH /api/v1/request-reasons/:code`; `reason_code` on `POST /api/v1/fault-reports` |
 | Preventive maintenance | `GET/POST /api/v1/pm-templates`, `GET/POST /api/v1/pm-schedules` |
+| Raise a service now | `POST /api/v1/pm-schedules/:id/work-order` (`due_at`, `priority`, `team_id` or `assignee`, `description`, all optional); it is the schedule's own job, 409 while one is open |
 | Reliability / reports | `GET /api/v1/reliability/summary`, `GET /api/v1/shift-analysis`, `GET /api/v1/reports/library` |
 | Quality (read-model) | `GET /api/v1/quality/summary` |
 | Downtime | `GET/POST /api/v1/downtime-events`, `POST .../:id/end` |

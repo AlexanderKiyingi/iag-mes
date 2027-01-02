@@ -34,6 +34,7 @@ func TestDeleteRoutesAreRegistered(t *testing.T) {
 		"DELETE /api/v1/work-orders/:num",
 		"DELETE /api/v1/downtime-events/:id",
 		"DELETE /api/v1/pm-schedules/:id",
+		"POST /api/v1/pm-schedules/:id/work-order",
 		"DELETE /api/v1/energy/readings/:id",
 		// A delete needs a list, or nothing can learn the id it takes.
 		"GET /api/v1/energy/readings",

@@ -201,6 +201,7 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.GET("/pm-schedules", appmw.RequirePermission("mes.view_work_order"), api.ListPMSchedules)
 		v1.POST("/pm-schedules", appmw.RequirePermission("mes.add_work_order"), api.CreatePMSchedule)
 		v1.PATCH("/pm-schedules/:id", appmw.RequirePermission("mes.change_work_order"), api.PatchPMSchedule)
+		v1.POST("/pm-schedules/:id/work-order", appmw.RequirePermission("mes.add_work_order"), api.RaiseServiceJob)
 		v1.DELETE("/pm-schedules/:id", appmw.RequirePermission("mes.change_work_order"), api.DeletePMSchedule)
 		// Who a work order can be assigned to. The handler and table existed;
 		// nothing routed to them, so every technician field was free text.

@@ -70,28 +70,38 @@ type PMTemplate struct {
 type PMSchedule struct {
 	ID uuid.UUID `json:"id"`
 	// Num is the readable number (PM-0001) people use instead of the id.
-	Num        string     `json:"num"`
-	TemplateID uuid.UUID  `json:"template_id"`
-	AssetTag   string     `json:"asset_tag"`
-	NextDueAt  time.Time  `json:"next_due_at"`
+	Num        string    `json:"num"`
+	TemplateID uuid.UUID `json:"template_id"`
+	AssetTag   string    `json:"asset_tag"`
+	// NextDueAt is zero, and left out, for a service by running hours alone.
+	NextDueAt  time.Time  `json:"next_due_at,omitzero"`
 	LastDoneAt *time.Time `json:"last_done_at,omitempty"`
 	Status     string     `json:"status"`
 	// PausedAt: no job is raised while it is set. SkippedAt: when a due service
 	// was last skipped by cancelling its job.
 	PausedAt  *time.Time `json:"paused_at,omitempty"`
 	SkippedAt *time.Time `json:"skipped_at,omitempty"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	// Attrs holds who the job goes to when it is not the procedure's usual
+	// team: team_id, team, assignee.
+	Attrs     map[string]any `json:"attrs"`
+	UpdatedAt time.Time      `json:"updated_at"`
 }
 
-const pmScheduleColumns = `id, num, template_id, asset_tag, next_due_at, last_done_at, status, paused_at, skipped_at, updated_at`
+const pmScheduleColumns = `id, num, template_id, asset_tag, next_due_at, last_done_at, status, paused_at, skipped_at, attrs, updated_at`
 
 func scanPMSchedule(row pgx.Row) (*PMSchedule, error) {
 	var sch PMSchedule
-	err := row.Scan(&sch.ID, &sch.Num, &sch.TemplateID, &sch.AssetTag, &sch.NextDueAt, &sch.LastDoneAt, &sch.Status,
-		&sch.PausedAt, &sch.SkippedAt, &sch.UpdatedAt)
+	var due *time.Time
+	var attrs []byte
+	err := row.Scan(&sch.ID, &sch.Num, &sch.TemplateID, &sch.AssetTag, &due, &sch.LastDoneAt, &sch.Status,
+		&sch.PausedAt, &sch.SkippedAt, &attrs, &sch.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
+	if due != nil {
+		sch.NextDueAt = *due
+	}
+	sch.Attrs = scanAttrs(attrs)
 	return &sch, nil
 }
 

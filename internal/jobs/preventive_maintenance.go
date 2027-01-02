@@ -52,7 +52,8 @@ func syncPreventiveMaintenance(ctx context.Context, st *store.Store) (created in
 	schedules = slices.DeleteFunc(schedules, func(sch store.PMSchedule) bool { return retired[sch.AssetTag] || sch.PausedAt != nil })
 	now := time.Now().UTC()
 	for _, sch := range schedules {
-		if sch.NextDueAt.After(now.Add(24 * time.Hour)) && sch.Status != "overdue" {
+		// No date: due by running hours alone, below.
+		if sch.NextDueAt.IsZero() || (sch.NextDueAt.After(now.Add(24*time.Hour)) && sch.Status != "overdue") {
 			continue
 		}
 		open, err := st.HasOpenWorkOrderForPMSchedule(ctx, sch.ID)
