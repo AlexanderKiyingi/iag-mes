@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // MachineLeft is how a machine is left when the work stops.
@@ -117,9 +119,16 @@ func (s *Store) SendJobCard(ctx context.Context, num string, in JobCardInput, ac
 
 func (s *Store) writeJobCard(ctx context.Context, num string, in JobCardInput, actor string, send bool) (*WorkOrder, error) {
 	sent := false
+	var repairs []*WorkOrder
 	build := func(wo *WorkOrder) (WorkOrderPatch, error) {
 		patch, err := jobCardPatch(wo, in, actor, send)
 		sent = send && err == nil
+		if sent {
+			patch.inTx = func(ctx context.Context, tx pgx.Tx, wo *WorkOrder) (err error) {
+				repairs, err = raiseRepairs(ctx, tx, wo, actor)
+				return err
+			}
+		}
 		return patch, err
 	}
 	// The meter reading is the machine's, not the card's, so it is written
@@ -155,6 +164,9 @@ func (s *Store) writeJobCard(ctx context.Context, num string, in JobCardInput, a
 	wo, err := s.updateWorkOrder(ctx, num, build)
 	if err == nil && sent {
 		s.notifyResults(ctx, wo)
+		for _, r := range repairs {
+			s.NotifyTeam(ctx, r)
+		}
 	}
 	return wo, err
 }

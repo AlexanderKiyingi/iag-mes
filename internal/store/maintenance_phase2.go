@@ -613,6 +613,9 @@ type ChecklistEntry struct {
 	// By is who marked the step on the paper sheet, when someone else is
 	// typing it in. Empty means the person signed in did it.
 	By string `json:"by,omitempty"`
+	// Repair says whether a failed step needs a repair job: yes or no. It is
+	// raised when the job card is sent (repairs.go).
+	Repair string `json:"repair,omitempty"`
 }
 
 // checklistSteps reads a work order's checklist: strings, or objects with a
@@ -705,6 +708,16 @@ func checklistPatch(wo *WorkOrder, entries []ChecklistEntry, actor string) (Work
 		}
 		if n := strings.TrimSpace(e.Note); n != "" {
 			entry["note"] = n
+		}
+		if answer := strings.ToLower(strings.TrimSpace(e.Repair)); answer != "" && result == "fail" {
+			if !slices.Contains(RepairAnswers, answer) {
+				return WorkOrderPatch{}, fmt.Errorf("%w: a repair is asked for with yes or no", ErrBadInput)
+			}
+			entry["repair"] = answer
+		}
+		// The repair it already has stays with the step when it is marked again.
+		if had := text(results[e.Index]["repair_order"]); had != "" {
+			entry["repair_order"] = had
 		}
 		results[e.Index] = entry
 	}

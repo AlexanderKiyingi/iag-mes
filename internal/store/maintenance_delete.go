@@ -108,6 +108,17 @@ func (s *Store) DeletePMTemplate(ctx context.Context, id string) error {
 	if open > 0 {
 		holding = append(holding, plural(open, "open work order"))
 	}
+	var bigger string
+	err = tx.QueryRow(ctx, `
+		SELECT name FROM mes_pm_templates WHERE EXISTS (
+			SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(attrs->'includes') = 'array' THEN attrs->'includes' ELSE '[]' END) c
+			WHERE lower(c) = lower($1)) ORDER BY code LIMIT 1`, code).Scan(&bigger)
+	if err == nil {
+		return fmt.Errorf("procedure %s is done as part of %s; take it off there first: %w", code, bigger, ErrConflict)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
 	if len(holding) > 0 {
 		return fmt.Errorf("procedure %s is used by %s — remove its schedules and finish or cancel its work orders first: %w",
 			code, strings.Join(holding, " and "), ErrConflict)

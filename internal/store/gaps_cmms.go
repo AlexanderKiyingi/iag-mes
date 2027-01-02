@@ -23,6 +23,9 @@ type WorkOrderPatch struct {
 	ClearDueAt bool `json:"clear_due_at"`
 	// EditedBy is who is making the change, for the approval rule.
 	EditedBy string `json:"-"`
+	// inTx is written with the change, or not at all: the repairs a job card
+	// asks for.
+	inTx func(context.Context, pgx.Tx, *WorkOrder) error
 }
 
 // NextWorkOrderNum hands out the next WO-<n> from mes_work_order_num_seq
@@ -33,10 +36,14 @@ type WorkOrderPatch struct {
 // number the sequence has not reached yet, skip it rather than hand it out a
 // second time and fail on UNIQUE(num).
 func (s *Store) NextWorkOrderNum(ctx context.Context) (string, error) {
+	return nextWorkOrderNum(ctx, s.pool)
+}
+
+func nextWorkOrderNum(ctx context.Context, q rowQuerier) (string, error) {
 	for range 1000 {
 		var num string
 		var taken bool
-		err := s.pool.QueryRow(ctx, `
+		err := q.QueryRow(ctx, `
 			SELECT n, EXISTS(SELECT 1 FROM mes_work_orders WHERE num = n)
 			FROM (SELECT 'WO-' || nextval('mes_work_order_num_seq')::text AS n) x`).Scan(&num, &taken)
 		if err != nil {
@@ -80,19 +87,19 @@ func (s *Store) CreateWorkOrderFromMeter(ctx context.Context, sch PMSchedule, tp
 	return s.raiseServiceJob(ctx, sch, tpl, due, nil, "")
 }
 
+// HasOpenWorkOrderForPMSchedule says whether a live job does this schedule's
+// service: its own, or a bigger one's that takes it in.
 func (s *Store) HasOpenWorkOrderForPMSchedule(ctx context.Context, scheduleID uuid.UUID) (bool, error) {
-	var exists bool
-	err := s.pool.QueryRow(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM mes_work_orders
-			WHERE pm_schedule_id = $1 AND status NOT IN ('completed', 'cancelled')
-		)`, scheduleID).Scan(&exists)
-	return exists, err
+	num, err := openServiceJob(ctx, s.pool, scheduleID)
+	return num != "", err
 }
 
 func (s *Store) CreatePMTemplate(ctx context.Context, t PMTemplate) (*PMTemplate, error) {
 	if t.Attrs != nil {
 		if err := NormalizeTemplateParts(t.Attrs); err != nil {
+			return nil, err
+		}
+		if err := normalizeIncludes(t.Attrs); err != nil {
 			return nil, err
 		}
 		if err := s.ResolveTeam(ctx, t.Attrs); err != nil {
@@ -105,7 +112,15 @@ func (s *Store) CreatePMTemplate(ctx context.Context, t PMTemplate) (*PMTemplate
 	}
 	checklist, _ := json.Marshal(t.Checklist)
 	attrs, _ := json.Marshal(t.Attrs)
-	err := s.pool.QueryRow(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if err := checkIncludes(ctx, tx, t); err != nil {
+		return nil, err
+	}
+	err = tx.QueryRow(ctx, `
 		INSERT INTO mes_pm_templates (code, name, asset_category, checklist, interval_days, attrs)
 		VALUES (COALESCE(NULLIF($1,''), mes_next_num('PROC', 'mes_pm_template_num_seq')),$2,$3,
 		        COALESCE(NULLIF($4::jsonb,'null'),'[]'),$5,COALESCE(NULLIF($6::jsonb,'null'),'{}'))
@@ -115,6 +130,9 @@ func (s *Store) CreatePMTemplate(ctx context.Context, t PMTemplate) (*PMTemplate
 	if err != nil {
 		return nil, err
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
 	_ = json.Unmarshal(checklist, &t.Checklist)
 	t.Attrs = scanAttrs(attrs)
 	return &t, nil
@@ -122,8 +140,15 @@ func (s *Store) CreatePMTemplate(ctx context.Context, t PMTemplate) (*PMTemplate
 
 // SyncPMScheduleStatuses marks schedules overdue once their due day has ended
 // at the machine's factory, and returns the ones it marked. A service due this
-// morning is not late until tomorrow.
-func (s *Store) SyncPMScheduleStatuses(ctx context.Context) ([]PMSchedule, error) {
+// morning is not late until tomorrow, and one waiting for a bigger service is
+// not late while it waits.
+func (s *Store) SyncPMScheduleStatuses(ctx context.Context, together map[uuid.UUID]DoneWith) ([]PMSchedule, error) {
+	waiting := []uuid.UUID{}
+	for id, with := range together {
+		if with.Waiting {
+			waiting = append(waiting, id)
+		}
+	}
 	rows, err := s.pool.Query(ctx, `
 		UPDATE mes_pm_schedules SET status = 'overdue', updated_at = NOW()
 		WHERE id IN (
@@ -132,11 +157,11 @@ func (s *Store) SyncPMScheduleStatuses(ctx context.Context) ([]PMSchedule, error
 			LEFT JOIN mes_sections sec ON sec.id = a.section_id
 			LEFT JOIN mes_plants p ON p.id = sec.plant_id
 			LEFT JOIN pg_timezone_names z ON z.name = p.timezone
-			WHERE sch.status = 'scheduled' AND sch.paused_at IS NULL AND sch.next_due_at < NOW()
+			WHERE sch.status = 'scheduled' AND sch.paused_at IS NULL AND sch.next_due_at < NOW() AND sch.id <> ALL($1)
 			  AND a.status IS DISTINCT FROM 'retired'
 			  AND (sch.next_due_at AT TIME ZONE COALESCE(z.name, 'UTC'))::date
 			    < (NOW() AT TIME ZONE COALESCE(z.name, 'UTC'))::date)
-		RETURNING `+pmScheduleColumns)
+		RETURNING `+pmScheduleColumns, waiting)
 	if err != nil {
 		return nil, err
 	}
@@ -172,8 +197,9 @@ func (s *Store) GetPMTemplate(ctx context.Context, id uuid.UUID) (*PMTemplate, e
 
 // advanceSchedule records a service as done and sets the next one. skipped says
 // its date was already moved on when the job was cancelled, before it was
-// reopened and done after all.
-func advanceSchedule(ctx context.Context, tx pgx.Tx, scheduleID uuid.UUID, skipped bool) error {
+// reopened and done after all; inBigger, that it was done as part of a bigger
+// service.
+func advanceSchedule(ctx context.Context, tx pgx.Tx, scheduleID uuid.UUID, skipped, inBigger bool) error {
 	var due *time.Time // none for a service by running hours alone
 	var intervalDays int
 	var fixed bool
@@ -195,6 +221,9 @@ func advanceSchedule(ctx context.Context, tx pgx.Tx, scheduleID uuid.UUID, skipp
 		at := nextDueAfter(from, intervalDays, fixed, now)
 		if fixed && skipped && from.After(now) {
 			at = from
+		}
+		if inBigger {
+			at = nextAfterBigger(from, intervalDays, fixed, now)
 		}
 		next = &at
 	}

@@ -85,6 +85,9 @@ type PMSchedule struct {
 	// team: team_id, team, assignee.
 	Attrs     map[string]any `json:"attrs"`
 	UpdatedAt time.Time      `json:"updated_at"`
+	// DoneWith: its next service is part of a bigger one's job. Filled in by
+	// the schedules list (services_together.go).
+	DoneWith *DoneWith `json:"done_with,omitempty"`
 }
 
 const pmScheduleColumns = `id, num, template_id, asset_tag, next_due_at, last_done_at, status, paused_at, skipped_at, attrs, updated_at`

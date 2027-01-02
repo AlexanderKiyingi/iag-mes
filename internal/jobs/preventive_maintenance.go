@@ -31,7 +31,12 @@ func SyncPreventiveMaintenance(ctx context.Context, st *store.Store) (created in
 }
 
 func syncPreventiveMaintenance(ctx context.Context, st *store.Store) (created int, overdue int, err error) {
-	late, err := st.SyncPMScheduleStatuses(ctx)
+	// Services a bigger one takes in wait for its job instead of raising theirs.
+	together, err := st.ServicesDoneTogether(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	late, err := st.SyncPMScheduleStatuses(ctx, together)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -54,6 +59,9 @@ func syncPreventiveMaintenance(ctx context.Context, st *store.Store) (created in
 	for _, sch := range schedules {
 		// No date: due by running hours alone, below.
 		if sch.NextDueAt.IsZero() || (sch.NextDueAt.After(now.Add(24*time.Hour)) && sch.Status != "overdue") {
+			continue
+		}
+		if _, ok := together[sch.ID]; ok {
 			continue
 		}
 		open, err := st.HasOpenWorkOrderForPMSchedule(ctx, sch.ID)
@@ -87,6 +95,10 @@ func syncPreventiveMaintenance(ctx context.Context, st *store.Store) (created in
 		}
 		sch, ok := byID[m.ScheduleID.String()]
 		if !ok {
+			continue
+		}
+		with, ok := together[sch.ID]
+		if ok && with.Waiting {
 			continue
 		}
 		if m.State == "due" && sch.Status == "scheduled" {
