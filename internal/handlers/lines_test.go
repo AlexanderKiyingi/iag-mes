@@ -48,6 +48,17 @@ func TestLines(t *testing.T) {
 		}
 		return
 	}
+	// What production was last told about a line, and how often.
+	toldLine := func(code string) (event, name string, steps, times int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `
+			SELECT COALESCE((array_agg(event_type ORDER BY id DESC))[1], '?'), COALESCE((array_agg(payload->'data'->'line'->>'name' ORDER BY id DESC))[1], ''),
+			       COALESCE((array_agg(jsonb_array_length(payload->'data'->'line'->'steps') ORDER BY id DESC))[1], 0), count(*)
+			FROM mes_event_outbox WHERE event_type IN ('mes.line.saved', 'mes.line.removed') AND event_key = $1`, code).Scan(&event, &name, &steps, &times); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	sfx := uuid.NewString()[:6]
 	park, other := "ln-"+sfx, "lo-"+sfx
 	floor := map[string]uuid.UUID{}
@@ -150,11 +161,16 @@ func TestLines(t *testing.T) {
 	if l, n := told(rst1); l != prod.Code || n != 1 {
 		t.Fatalf("stayed on the line: told %q, %d times", l, n)
 	}
-	if err := st.PublishLineMachines(ctx); err != nil {
+	if err := st.PublishLines(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if l, n := told(grd); l != prod.Code || n != 2 {
 		t.Fatalf("catch-up: told %q, %d times", l, n)
+	}
+
+	// Saved twice and refused once since, then caught up.
+	if e, name, steps, n := toldLine(prod.Code); e != "mes.line.saved" || name != "Roast and grind" || steps != 3 || n != 3 {
+		t.Fatalf("line told: %s %q, %d steps, %d times", e, name, steps, n)
 	}
 
 	// The register keeps lines whole.
@@ -188,6 +204,9 @@ func TestLines(t *testing.T) {
 	call((*API).DeleteLine, prod.Code, nil, 204, "")
 	if l, _ := told(grd); l != "" {
 		t.Fatalf("line deleted, production still has its machine on %q", l)
+	}
+	if e, _, _, _ := toldLine(prod.Code); e != "mes.line.removed" {
+		t.Fatalf("line deleted, production told %s", e)
 	}
 	call((*API).DeleteLine, ground.Code, nil, 204, "")
 	call((*API).GetLine, ground.Code, nil, 404, "")

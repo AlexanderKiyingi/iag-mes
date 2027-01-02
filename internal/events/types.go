@@ -34,6 +34,11 @@ const (
 	// in service from it.
 	TypeAssetCommissioned = "mes.asset.commissioned"
 
+	// A line as it now is, steps and all, and a line that is gone. Production
+	// works out a line's output and capacity from them.
+	TypeLineSaved   = "mes.line.saved"
+	TypeLineRemoved = "mes.line.removed"
+
 	TypeAlertRaised = "mes.alert.raised"
 
 	// TypeProcurementRequested asks iag-procurement to raise a requisition
@@ -45,6 +50,7 @@ func TopicForEvent(eventType string) string {
 	switch eventType {
 	case TypeDowntimeStarted, TypeDowntimeEnded, TypeWorkOrderDone, TypeAlertRaised,
 		TypeAssetCreated, TypeAssetUpdated, TypeAssetDeleted, TypeAssetCommissioned,
+		TypeLineSaved, TypeLineRemoved,
 		TypeProcurementRequested:
 		return TopicOperations
 	default:

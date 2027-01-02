@@ -157,8 +157,8 @@ func main() {
 		pub := outbox.NewPublisher(outboxStore, bus)
 		go pub.Run(ctx)
 		go func() {
-			if err := st.PublishLineMachines(ctx); err != nil {
-				log.Printf("mes: machines on lines not announced: %v", err)
+			if err := st.PublishLines(ctx); err != nil {
+				log.Printf("mes: lines not announced: %v", err)
 			}
 		}()
 	}
