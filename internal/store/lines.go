@@ -391,7 +391,24 @@ func (s *Store) SaveLine(ctx context.Context, code string, in LineInput, actor s
 	for tag := range had {
 		s.publishMachine(ctx, tag)
 	}
-	return s.GetLine(ctx, code)
+	l, err := s.GetLine(ctx, code)
+	if err == nil {
+		s.publishLine(ctx, l)
+	}
+	return l, err
+}
+
+// publishLine sends the line whole.
+func (s *Store) publishLine(ctx context.Context, l *Line) {
+	if s.bus != nil {
+		s.bus.Publish(ctx, events.TypeLineSaved, map[string]any{"line": l, "timestamp": time.Now().UTC().Format(time.RFC3339)}, l.Code)
+	}
+}
+
+func (s *Store) publishLineRemoved(ctx context.Context, code string) {
+	if s.bus != nil {
+		s.bus.Publish(ctx, events.TypeLineRemoved, map[string]any{"code": code, "timestamp": time.Now().UTC().Format(time.RFC3339)}, code)
+	}
 }
 
 // publishMachine sends the machine as it is now, its line included.
@@ -407,9 +424,24 @@ func (s *Store) publishMachine(ctx context.Context, tag string) {
 	s.publishAsset(ctx, events.TypeAssetUpdated, a)
 }
 
-// PublishLineMachines announces every machine on a line. Run on boot, so a
-// reader that started listening later, or missed an event, catches up.
-func (s *Store) PublishLineMachines(ctx context.Context) error {
+// PublishLines announces every line, those that are gone, and every machine on
+// one. Run on boot, so a reader that started listening later, or missed an
+// event, catches up.
+func (s *Store) PublishLines(ctx context.Context) error {
+	lines, err := s.ListLines(ctx, "")
+	if err != nil {
+		return err
+	}
+	for i := range lines {
+		s.publishLine(ctx, &lines[i])
+	}
+	gone, err := s.RemovedLines(ctx, "")
+	if err != nil {
+		return err
+	}
+	for _, l := range gone {
+		s.publishLineRemoved(ctx, l.Code)
+	}
 	rows, err := s.pool.Query(ctx, `SELECT a.tag FROM mes_line_machines m JOIN mes_assets a ON a.id = m.machine_id ORDER BY a.tag`)
 	if err != nil {
 		return err
@@ -519,6 +551,7 @@ func (s *Store) DeleteLine(ctx context.Context, code, actor string) error {
 	if err != nil {
 		return err
 	}
+	s.publishLineRemoved(ctx, code)
 	for _, st := range l.Steps {
 		for _, m := range st.Machines {
 			s.publishMachine(ctx, m.Tag)
